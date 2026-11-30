@@ -89,7 +89,7 @@ enum DefaultStylesheet {
 	em { font-style: italic; }
 	strong { font-weight: bold; }
 	del { text-decoration: line-through; }
-	a { color: inherit; text-decoration: underline; }
+	a { color: inherit; text-decoration: underline; overflow-wrap: break-word; }
 	code {
 	  font-family: "SFMono-Regular", Menlo, Consolas, monospace;
 	  font-size: 0.9em;
@@ -101,6 +101,8 @@ enum DefaultStylesheet {
 	  font-size: 0.9em;
 	}
 	pre code { font-size: inherit; }
+	/* A stylesheet that turns on hyphens: auto must not add hyphens to URLs or code. */
+	a, code, pre { -webkit-hyphens: manual; -epub-hyphens: manual; hyphens: manual; }
 	ul, ol { margin: 1em 0 1em 1.5em; padding: 0; }
 	li { margin: 0.2em 0; }
 	li.task-list-item { list-style: none; margin-left: -1.2em; }

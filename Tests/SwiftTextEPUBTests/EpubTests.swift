@@ -215,6 +215,12 @@ struct EpubTests {
 		#expect(DefaultStylesheet.css.contains("aside.footnote p"))
 	}
 
+	@Test("links and code opt out of a user stylesheet's hyphens: auto (#278)")
+	func linksAndCodeAreNotHyphenated() {
+		#expect(DefaultStylesheet.css.contains("a, code, pre { -webkit-hyphens: manual; -epub-hyphens: manual; hyphens: manual; }"))
+		#expect(DefaultStylesheet.css.contains("a { color: inherit; text-decoration: underline; overflow-wrap: break-word; }"))
+	}
+
 	@Test("colliding sanitized footnote ids stay unique and image alt text stays well-formed")
 	func footnoteIDCollisionsAndImages() {
 		let markdown = "## One\n\nA[^a/b] B[^a-b] ![pic[^a-b]](i.png)\n\n[^a/b]: First.\n\n[^a-b]: Second.\n"
