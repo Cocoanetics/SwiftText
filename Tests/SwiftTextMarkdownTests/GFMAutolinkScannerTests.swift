@@ -10,6 +10,14 @@ struct GFMAutolinkScannerTests {
 		("www.example.com/path", "http://www.example.com/path"),
 		("jane.doe+tag@example.com", "mailto:jane.doe+tag@example.com"),
 		("a.b-c_d@sub_domain.example", "mailto:a.b-c_d@sub_domain.example"),
+		("mailto:foo@bar.baz", "mailto:foo@bar.baz"),
+		("mailto:a.b-c_d@a.b", "mailto:a.b-c_d@a.b"),
+		("xmpp:foo@bar.baz", "xmpp:foo@bar.baz"),
+		("xmpp:foo@bar.baz/txt", "xmpp:foo@bar.baz/txt"),
+		("xmpp:foo@bar.baz/txt@bin", "xmpp:foo@bar.baz/txt@bin"),
+		("xmpp:foo@bar.baz/txt@bin.com", "xmpp:foo@bar.baz/txt@bin.com"),
+		("MAILTO:foo@bar.baz", "MAILTO:foo@bar.baz"),
+		("XMPP:foo@bar.baz/txt", "XMPP:foo@bar.baz/txt"),
 		("https://sub_domain.example.com/path", "https://sub_domain.example.com/path")
 	])
 	func literalKinds(source: String, href: String) {
@@ -28,7 +36,14 @@ struct GFMAutolinkScannerTests {
 		"person@localhost",
 		"person@example..com",
 		"person@example.com-",
-		"person@example.com_"
+		"person@example.com_",
+		"mailto:a.b-c_d@a.b-",
+		"mailto:a.b-c_d@a.b_",
+		"mailto:hello@mail+xyz.example",
+		"mailto:@bar.baz",
+		"xmpp:foo@localhost/txt",
+		"xmpp:foo@bar.baz-/txt",
+		"xmpp:foo@bar.baz_/txt"
 	])
 	func invalidDomainsRemainText(source: String) {
 		#expect(segments(in: Substring(source)) == [.text(source)])
@@ -38,6 +53,21 @@ struct GFMAutolinkScannerTests {
 	      [".", ",", "?", "!", ":", "*", "_", "~", "?!.,:*_~"])
 	func trailingPunctuation(url: String, suffix: String) {
 		#expect(segments(in: Substring(url + suffix)) == [.link(url, url), .text(suffix)])
+	}
+
+	@Test(arguments: [
+		("mailto:a.b-c_d@a.b.", "mailto:a.b-c_d@a.b", "."),
+		("mailto:a.b-c_d@a.b/", "mailto:a.b-c_d@a.b", "/"),
+		("xmpp:foo@bar.baz.", "xmpp:foo@bar.baz", "."),
+		("xmpp:foo@bar.baz/txt/bin", "xmpp:foo@bar.baz/txt", "/bin"),
+		("xmpp:foo@bar.baz/txt@bin.com.", "xmpp:foo@bar.baz/txt@bin.com", "."),
+		("xmpp:foo@bar.baz/txt-bin", "xmpp:foo@bar.baz/txt", "-bin"),
+		("xmpp:foo@bar.baz/txt_bin", "xmpp:foo@bar.baz/txt", "_bin"),
+		("xmpp:foo@bar.baz/", "xmpp:foo@bar.baz", "/"),
+		("xmpp:foo@bar.baz/.", "xmpp:foo@bar.baz", "/.")
+	])
+	func protocolSuffixesRemainText(source: String, link: String, suffix: String) {
+		#expect(segments(in: Substring(source)) == [.link(link, link), .text(suffix)])
 	}
 
 	@Test(arguments: [
@@ -67,15 +97,16 @@ struct GFMAutolinkScannerTests {
 		#expect(segments(in: Substring(source)) == expected)
 	}
 
-	@Test(arguments: [" ", "\t", "\n", "*", "_", "~", "("])
-	func allowedStarts(prefix: String) {
-		let url = "https://example.com"
+	@Test(arguments: [" ", "\t", "\n", "*", "_", "~", "("],
+	      ["https://example.com", "mailto:foo@bar.baz", "xmpp:foo@bar.baz/txt"])
+	func allowedStarts(prefix: String, url: String) {
 		#expect(segments(in: Substring(prefix + url)) == [.text(prefix), .link(url, url)])
 	}
 
-	@Test(arguments: ["word", ":", "/", "[", "$", "é"])
-	func excludedStarts(prefix: String) {
-		let source = prefix + "https://example.com"
+	@Test(arguments: ["word", ":", "/", "[", "$", "é"],
+	      ["https://example.com", "mailto:foo@bar.baz", "xmpp:foo@bar.baz/txt"])
+	func excludedStarts(prefix: String, url: String) {
+		let source = prefix + url
 		#expect(segments(in: Substring(source)) == [.text(source)])
 	}
 

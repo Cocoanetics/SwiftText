@@ -16,7 +16,7 @@ enum GFMAutolinkScanner {
 		while index < text.endIndex {
 			var match: (range: Range<Substring.Index>, href: String)?
 			if canStart(at: index, in: text) {
-				match = url(at: index, in: text)
+				match = url(at: index, in: text) ?? protocolLink(at: index, in: text)
 			}
 			if match == nil, text[index] == "@" {
 				match = email(at: index, after: pending, in: text)
@@ -101,13 +101,48 @@ enum GFMAutolinkScanner {
 			start = previous
 		}
 		guard start < atSign, canStart(at: start, in: text) else { return nil }
+		guard let domain = emailDomain(after: atSign, in: text) else { return nil }
+		let range = start..<domain.endIndex
+		return (range, "mailto:" + text[range])
+	}
+
+	private static func protocolLink(at start: Substring.Index, in text: Substring)
+		-> (range: Range<Substring.Index>, href: String)? {
+		let rest = text[start...]
+		let prefixLength: Int
+		let isXMPP: Bool
+		switch text[start] {
+		case "m", "M":
+			guard rest.prefix(7).lowercased() == "mailto:" else { return nil }
+			prefixLength = 7
+			isXMPP = false
+		case "x", "X":
+			guard rest.prefix(5).lowercased() == "xmpp:" else { return nil }
+			prefixLength = 5
+			isXMPP = true
+		default:
+			return nil
+		}
+		let local = rest.dropFirst(prefixLength).prefix(while: isLocalCharacter)
+		guard !local.isEmpty, local.endIndex < text.endIndex, text[local.endIndex] == "@",
+		      let domain = emailDomain(after: local.endIndex, in: text) else { return nil }
+		var end = domain.endIndex
+		if isXMPP, end < text.endIndex, text[end] == "/" {
+			var resource = text[text.index(after: end)...].prefix { isASCIIAlphanumeric($0) || "@.".contains($0) }
+			while resource.last == "." { resource = resource.dropLast() }
+			if !resource.isEmpty { end = resource.endIndex }
+		}
+		let range = start..<end
+		return (range, String(text[range]))
+	}
+
+	private static func emailDomain(after atSign: Substring.Index, in text: Substring) -> Substring? {
 		let domainStart = text.index(after: atSign)
 		var domain = text[domainStart...].prefix { isDomainCharacter($0) || $0 == "." }
 		while domain.last == "." { domain = domain.dropLast() }
 		guard let last = domain.last, last != "-", last != "_",
 		      validDomain(domain, allowsUnderscores: true) else { return nil }
-		let range = start..<domain.endIndex
-		return (range, "mailto:" + text[range])
+		return domain
 	}
 
 	private static func isLocalCharacter(_ character: Character) -> Bool {
