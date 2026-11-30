@@ -5,7 +5,8 @@ import SwiftTextMarkdown
 /// Markdown to HTML converter, backed by swift-markdown's CommonMark/GFM parser.
 ///
 /// Supports the full GFM superset — paragraphs, headings (h1–h6), bold, italic,
-/// strikethrough, inline code, autolinks, links, images, blockquotes, GitHub
+/// strikethrough, inline code, angle-bracket autolinks and bare URL/www/e-mail
+/// autolink literals (including mailto:/xmpp:), links, images, blockquotes, GitHub
 /// alerts (`> [!NOTE]` etc.), DocC asides (`> Tip:`), unordered/ordered lists,
 /// task lists, fenced/indented code blocks, pipe tables with alignment,
 /// horizontal rules, hard/soft line breaks, link reference definitions, setext

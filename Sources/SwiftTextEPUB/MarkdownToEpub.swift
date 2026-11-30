@@ -66,7 +66,7 @@ public enum MarkdownToEpub {
 		let (cleaned, footnotes) = MarkdownFootnoteParser.extractDefinitions(from: markdown)
 		let document = Document(parsing: cleaned, options: [.disableSmartOpts])
 		var chapters = ChapterSplitter.split(document: document, chapterLevel: options.chapterLevel, tocDepth: options.tocDepth,
-		                                     titleFallback: metadata.title, footnotes: footnotes, linkCitations: options.linkCitations)
+		                                     titleFallback: metadata.title, footnotes: footnotes, linkCitations: options.linkCitations, source: cleaned)
 
 		// A table of contents needs at least one entry. If the manuscript has no
 		// heading at the split level, present its whole content as a single

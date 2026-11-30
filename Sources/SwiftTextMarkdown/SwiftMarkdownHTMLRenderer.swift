@@ -6,7 +6,8 @@ import Markdown
 /// Handles the GFM superset that cmark-gfm exposes — paragraphs, headings,
 /// emphasis, links, images, lists (including task lists and nested lists with
 /// mixed markers), code, fenced + indented code blocks, tables with column
-/// alignment, blockquotes, GitHub/DocC alert callouts, autolinks, setext
+/// alignment, blockquotes, GitHub/DocC alert callouts, angle-bracket autolinks
+/// and bare URL/www/e-mail/protocol autolink literals, setext
 /// headings, link reference definitions, and strikethrough.
 ///
 /// This renderer does NOT handle the `[^id]` / `[^id]: …` footnote extension
@@ -24,6 +25,9 @@ import Markdown
 ///   reversing the substitution after the fact, this also leaves any
 ///   typographic characters already present in the source untouched.
 /// - Output is the inline HTML fragment — no `<html>`/`<body>` wrapper.
+/// - Autolink literals are found in parsed text. Markdown formatting within a
+///   URL splits it, and backslash escapes have already been decoded. Supplying
+///   the original source preserves named entity suffix boundaries as well.
 public enum SwiftMarkdownHTMLRenderer {
 
 	/// Rendering options.
@@ -90,7 +94,18 @@ public enum SwiftMarkdownHTMLRenderer {
 
 	public static func convert(_ markdown: String, options: Options = []) -> String {
 		let document = Document(parsing: markdown, options: [.disableSmartOpts])
-		return convert(document: document, options: options)
+		return convert(document: document, options: options, source: markdown)
+	}
+
+	/// Resolves entity-containing autolinks while their original source ranges
+	/// are available. Call before rewriting text nodes (for example, footnotes).
+	/// References matching `footnoteIDs` stay outside links for the later rewrite.
+	public static func preservingAutolinkEntities(
+		in document: Document, source: String, options: Options = [], footnoteIDs: Set<String> = []
+	) -> Document {
+		guard source.contains("&") else { return document }
+		var rewriter = MarkdownAutolinkEntityRewriter(source: source, options: options, footnoteIDs: footnoteIDs)
+		return rewriter.visit(document) as? Document ?? document
 	}
 
 	/// Renders an already-parsed `Document` to the same HTML fragment shape as
@@ -103,13 +118,16 @@ public enum SwiftMarkdownHTMLRenderer {
 	/// - Parameter citationFiles: With ``Options/linkCitations``, a file name per reference
 	///   number whose list item lives in another document (an EPUB chapter file), so
 	///   the link reads `<a href="file#citation-n">`. Numbers not listed link in-page.
+	/// - Parameter source: The original Markdown matching the document's source
+	///   ranges, so autolinks can distinguish entity suffixes from literal text.
 	public static func convert(document: Document, options: Options = [], citationNumbers: Set<Int>? = nil,
-	                           citationFiles: [Int: String] = [:]) -> String {
+	                           citationFiles: [Int: String] = [:], source: String? = nil) -> String {
 		var renderer = HTMLRenderer(options: options)
 		renderer.citationFiles = citationFiles
 		renderer.referenceNumbers = citationNumbers ?? []
 		renderer.hasSharedCitationNumbers = citationNumbers != nil
-		renderer.visit(document)
+		let prepared = source.map { preservingAutolinkEntities(in: document, source: $0, options: options) } ?? document
+		renderer.visit(prepared)
 		return renderer.flush()
 	}
 }
@@ -130,6 +148,8 @@ private struct HTMLRenderer: MarkupVisitor {
 	fileprivate var hasSharedCitationNumbers = false
 	fileprivate var citationFiles: [Int: String] = [:]
 	private var suppressCitationLinks = false
+	private var insideLink = false
+	private var insideRawAnchor = false
 	private var alignmentStack: [[Table.ColumnAlignment?]] = []
 
 	/// The close for a void element: `" />"` in XHTML mode, `">"` otherwise.
@@ -227,6 +247,14 @@ private struct HTMLRenderer: MarkupVisitor {
 	mutating func visitInlineHTML(_ inlineHTML: InlineHTML) {
 		if options.contains(.passThroughRawHTML) {
 			output += inlineHTML.rawHTML
+			let tag = inlineHTML.rawHTML.lowercased()
+			if tag.hasPrefix("<a"), let next = tag.dropFirst(2).first,
+			   next.isWhitespace || next == ">" || next == "/" {
+				insideRawAnchor = true
+			} else if tag.hasPrefix("</a"), let next = tag.dropFirst(3).first,
+			          next.isWhitespace || next == ">" {
+				insideRawAnchor = false
+			}
 			return
 		}
 		// Legacy parser escapes raw HTML markers literally during inlineFormat
@@ -255,8 +283,11 @@ private struct HTMLRenderer: MarkupVisitor {
 		output += "<a href=\"\(escapeAttribute(href))\">"
 		// An anchor can't nest another, so a `[n]` in the label stays plain text.
 		let outerSuppression = suppressCitationLinks
+		let outerLink = insideLink
 		suppressCitationLinks = true
+		insideLink = true
 		visitInlines(of: link)
+		insideLink = outerLink
 		suppressCitationLinks = outerSuppression
 		output += "</a>"
 	}
@@ -362,8 +393,13 @@ private struct HTMLRenderer: MarkupVisitor {
 
 	/// Visits the inline children of `parent`, merging adjacent `Text` nodes first —
 	/// cmark splits an unresolved `[1]` into `[`, `1`, `]` — so citations can be
-	/// recognised across them.
+	/// recognised across them, as can URLs containing unmatched delimiters.
 	private mutating func visitInlines(of parent: Markup) {
+		// A raw anchor may span emphasis or a soft break, but must not leak
+		// from one block's inline content into the next paragraph or table cell.
+		let blockInlines = parent is Paragraph || parent is Heading || parent is Table.Cell
+		if blockInlines { insideRawAnchor = false }
+		defer { if blockInlines { insideRawAnchor = false } }
 		var pending = ""
 		var hasPending = false
 		for child in parent.children {
@@ -379,6 +415,21 @@ private struct HTMLRenderer: MarkupVisitor {
 	}
 
 	private mutating func emitText(_ string: String) {
+		guard !insideLink, !insideRawAnchor else {
+			output += escapeHTMLNotQuote(string)
+			return
+		}
+		for segment in GFMAutolinkScanner.segments(in: Substring(string)) {
+			switch segment {
+			case .text(let text):
+				emitCitationText(String(text))
+			case .link(let text, let href):
+				output += "<a href=\"\(escapeAttribute(href))\">\(escapeHTMLNotQuote(String(text)))</a>"
+			}
+		}
+	}
+
+	private mutating func emitCitationText(_ string: String) {
 		guard options.contains(.linkCitations), !suppressCitationLinks, !referenceNumbers.isEmpty,
 		      string.contains("[") else {
 			output += escapeHTMLNotQuote(string)
