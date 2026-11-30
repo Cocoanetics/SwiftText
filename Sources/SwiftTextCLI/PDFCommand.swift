@@ -405,6 +405,13 @@ func markdownToHTML(
 	if footnoteLabels == .source { options.insert(.footnoteLabelsFromSource) }
 	let (markedMarkdown, contentsPlaceholder) = FrontMatterHTML.placeContentsMarker(in: markdown)
 	var body = MarkdownToHTML.convert(markedMarkdown, options: options)
+	// The title page stands in for an opening H1 with the same title, and takes its anchor.
+	var frontMatter = frontMatter
+	if let titlePage = frontMatter?.titlePage {
+		let dropped = FrontMatterHTML.droppingTitleHeading(titlePage.title, markdown: markedMarkdown, body: body)
+		body = dropped.body
+		frontMatter?.titlePage?.id = dropped.id
+	}
 	// Optional forced page break before a given heading level (e.g. h2 so each
 	// chapter starts on a new page). Placed after the base heading rules so it
 	// wins on source order. The first block of the document is exempt: WebKit

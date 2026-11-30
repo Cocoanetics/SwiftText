@@ -274,12 +274,9 @@ struct Render: AsyncParsableCommand {
 	/// The print HTML, with the title page and contents when asked for.
 	/// With `--title-page`, an opening H1 that reads the same as the title is left out of the body.
 	func printHTML(_ markdown: String, userCSS: String?, title: String, pageNumbers: FrontMatter.PageNumbers) -> String {
-		var markdown = markdown
 		var frontMatter = FrontMatter()
 		if titlePage {
-			let dropped = FrontMatterHTML.droppingTitleHeading(title, from: markdown)
-			markdown = dropped.markdown
-			frontMatter.titlePage = FrontMatter.TitlePage(title: title, subtitle: subtitle, authors: author, id: dropped.id)
+			frontMatter.titlePage = FrontMatter.TitlePage(title: title, subtitle: subtitle, authors: author)
 		}
 		if toc {
 			frontMatter.contents = FrontMatter.Contents(chapterLevel: chapterLevel.numericLevel, depth: tocDepth,

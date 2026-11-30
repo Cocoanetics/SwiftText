@@ -58,26 +58,15 @@ public enum MarkdownToHTML {
 		return nil
 	}
 
-	/// The document's first block when it is a heading: its level, the source lines it spans
-	/// (1-based, a setext heading's underline included; `\r\n` and a lone `\r` each end a line)
-	/// and its plain text as ``firstHeadingPlainText(_:stripHeadingID:)`` reads it.
-	/// Nil when another block comes first.
-	public static func openingHeading(_ markdown: String, stripHeadingID: Bool = false) -> (level: Int, lines: ClosedRange<Int>, text: String)? {
+	/// The document's first block when it is a heading: its level and its plain text as
+	/// ``firstHeadingPlainText(_:stripHeadingID:)`` reads it. Nil when another block comes first;
+	/// link reference definitions are no block, so they may stand before the heading.
+	public static func openingHeading(_ markdown: String, stripHeadingID: Bool = false) -> (level: Int, text: String)? {
 		let document = Document(parsing: markdown, options: [.disableSmartOpts])
-		guard let heading = document.child(at: 0) as? Heading, let start = heading.range?.lowerBound.line else { return nil }
+		guard let heading = document.child(at: 0) as? Heading else { return nil }
 		var text = swiftMarkdownPlainText(of: heading).trimmingCharacters(in: .whitespacesAndNewlines)
 		if stripHeadingID { text = SwiftMarkdownHTMLRenderer.splitHeadingID(text).text }
-		// cmark's end position of a setext heading can reach into the next block, so the
-		// lines are read from the source: an ATX heading is one line, a setext one ends at
-		// its underline, the first line of only `=` or `-` (a paragraph line can't be one).
-		let lines = markdown.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
-			.split(separator: "\n", omittingEmptySubsequences: false)
-		guard start <= lines.count else { return nil }
-		if lines[start - 1].range(of: #"^ {0,3}#{1,6}([ \t]|$)"#, options: .regularExpression) != nil {
-			return (heading.level, start...start, text)
-		}
-		guard let end = lines[start...].firstIndex(where: { $0.range(of: #"^ {0,3}(=+|-+)[ \t]*$"#, options: .regularExpression) != nil }) else { return nil }
-		return (heading.level, start...(end + 1), text)
+		return (heading.level, text)
 	}
 
 	/// Default stylesheet for Markdown HTML output.

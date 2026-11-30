@@ -249,21 +249,22 @@ enum FrontMatterHTML {
 		return (lines.joined(separator: "\n"), keepFirst ? "<p>\(token)</p>" : nil)
 	}
 
-	/// The Markdown without its opening H1 when that heading's text is `title`: the title
-	/// page already shows it, so the body would repeat it. Only leading blank lines may
-	/// come before the heading; anything else first (a paragraph, a contents marker)
-	/// keeps it. The text is compared as `--title` is inferred, with a `{#id}` dropped.
-	/// `id` is the anchor the heading had in the body, for the title page to carry instead.
-	static func droppingTitleHeading(_ title: String, from markdown: String) -> (markdown: String, id: String?) {
-		// The heading's line numbers count "\r\n" and a lone "\r" as one line ending each.
-		let normalized = markdown.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
-		guard let heading = MarkdownToHTML.openingHeading(normalized, stripHeadingID: true), heading.level == 1,
-		      heading.text == title.trimmingCharacters(in: .whitespacesAndNewlines) else { return (markdown, nil) }
-		let lines = normalized.split(separator: "\n", omittingEmptySubsequences: false)
-		guard heading.lines.upperBound <= lines.count else { return (markdown, nil) }
-		let source = lines[(heading.lines.lowerBound - 1)..<heading.lines.upperBound].joined(separator: "\n")
-		let id = headings(in: MarkdownToHTML.convert(source, options: [.headingIDs])).first?.id
-		return (lines[heading.lines.upperBound...].joined(separator: "\n"), id)
+	/// The body HTML without its opening H1 when that heading's text is `title`: the title
+	/// page already shows it, so the body would repeat it. `markdown` is what `body` was
+	/// converted from; its first block must be the heading, so a paragraph or a contents
+	/// marker before it keeps it. The text is compared as `--title` is inferred, with a
+	/// `{#id}` dropped. The heading is removed after conversion, so its id stays reserved
+	/// and later headings keep their ids; `id` is that anchor, for the title page to carry.
+	static func droppingTitleHeading(_ title: String, markdown: String, body: String) -> (body: String, id: String?) {
+		guard let heading = MarkdownToHTML.openingHeading(markdown, stripHeadingID: true), heading.level == 1,
+		      heading.text == title.trimmingCharacters(in: .whitespacesAndNewlines),
+		      let open = body.range(of: #"^\s*<h1( id="[^"]*")?>"#, options: .regularExpression),
+		      let close = body.range(of: "</h1>", range: open.upperBound..<body.endIndex) else { return (body, nil) }
+		var rest = body[close.upperBound...]
+		if rest.first == "\n" { rest = rest.dropFirst() }
+		let tag = body[open]
+		let id = tag.range(of: #"id="[^"]*""#, options: .regularExpression).map { unescape(String(tag[$0].dropFirst(4).dropLast())) }
+		return (String(rest), id?.isEmpty == false ? id : nil)
 	}
 
 	static func titlePage(_ page: FrontMatter.TitlePage) -> String {
