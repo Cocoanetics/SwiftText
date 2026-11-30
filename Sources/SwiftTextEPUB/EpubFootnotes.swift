@@ -133,7 +133,10 @@ final class EpubFootnoteState {
 	}
 
 	func render(_ document: Document, options: SwiftMarkdownHTMLRenderer.Options, source: String? = nil) -> String {
-		let prepared = source.map { SwiftMarkdownHTMLRenderer.preservingAutolinkEntities(in: document, source: $0, options: options) } ?? document
+		let prepared = source.map {
+			SwiftMarkdownHTMLRenderer.preservingAutolinkEntities(in: document, source: $0, options: options,
+			                                                     footnoteIDs: Set(definitions.map { $0.id }))
+		} ?? document
 		var rewriter = EpubFootnoteRewriter(state: self)
 		let rewritten = rewriter.visit(prepared) as? Document ?? prepared
 		return SwiftMarkdownHTMLRenderer.convert(document: rewritten, options: options, citationNumbers: citationNumbers, citationFiles: citationFiles)

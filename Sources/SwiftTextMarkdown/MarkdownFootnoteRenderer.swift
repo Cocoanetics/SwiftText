@@ -41,6 +41,7 @@ public enum MarkdownFootnoteRenderer {
 		if definitions.isEmpty {
 			return SwiftMarkdownHTMLRenderer.convert(cleaned, options: options)
 		}
+		let footnoteIDs = Set(definitions.map { $0.id })
 
 		let state = FootnoteState(
 			definitionIDs: definitions.map { $0.id },
@@ -50,7 +51,7 @@ public enum MarkdownFootnoteRenderer {
 
 		// Rewrite references in the main body.
 		let bodyDocument = SwiftMarkdownHTMLRenderer.preservingAutolinkEntities(
-			in: Document(parsing: cleaned, options: [.disableSmartOpts]), source: cleaned, options: options)
+			in: Document(parsing: cleaned, options: [.disableSmartOpts]), source: cleaned, options: options, footnoteIDs: footnoteIDs)
 		var bodyRewriter = FootnoteReferenceRewriter(state: state)
 		let rewrittenBody = bodyRewriter.visit(bodyDocument) as? Document ?? bodyDocument
 		let citationNumbers = options.contains(.linkCitations)
@@ -73,7 +74,7 @@ public enum MarkdownFootnoteRenderer {
 					continue
 				}
 				let defDocument = SwiftMarkdownHTMLRenderer.preservingAutolinkEntities(
-					in: Document(parsing: definition.body, options: [.disableSmartOpts]), source: definition.body, options: options)
+					in: Document(parsing: definition.body, options: [.disableSmartOpts]), source: definition.body, options: options, footnoteIDs: footnoteIDs)
 				var defRewriter = FootnoteReferenceRewriter(state: state)
 				let rewrittenDef = defRewriter.visit(defDocument) as? Document ?? defDocument
 				let defBodyHTML = SwiftMarkdownHTMLRenderer.convert(document: rewrittenDef, options: options, citationNumbers: citationNumbers)

@@ -69,16 +69,23 @@ enum GFMAutolinkScanner {
 		let host = trimmedURL(rawHost)
 		guard validDomain(host, allowsUnderscores: false) else { return nil }
 		if host.endIndex != rawHost.endIndex, !isTrimmableSuffix(rest[rawHost.endIndex...]) { return nil }
-		let candidate = rest.prefix { !$0.isWhitespace && $0 != "<" }
+		let candidate = rest.prefix { !isURLTerminator($0) }
 		let link = trimmedURL(candidate)
 		return (start..<link.endIndex, hrefPrefix + link)
+	}
+
+	private static func isURLTerminator(_ character: Character) -> Bool {
+		// HTML and EPUB expand these markers after rendering. They must never
+		// enter a destination or be duplicated into a link's label.
+		character.isWhitespace || character == "<"
+			|| character == footnoteSentinelOpen || character == footnoteSentinelClose
 	}
 
 	/// A stripped host suffix is punctuation only when no path follows it.
 	private static func isTrimmableSuffix(_ suffix: Substring) -> Bool {
 		var rest = suffix
 		while let first = rest.first {
-			if first.isWhitespace || first == "<" { return true }
+			if isURLTerminator(first) { return true }
 			if "?!.,:*_~)".contains(first) {
 				rest = rest.dropFirst()
 			} else if first == "&" {

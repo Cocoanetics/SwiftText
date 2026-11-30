@@ -137,6 +137,19 @@ struct GFMAutolinkScannerTests {
 		#expect(segments(in: Substring(source)) == [.text(source)])
 	}
 
+	@Test(arguments: ["https://example.com/report", "https://example.com", "www.example.com/report"],
+	      ["\u{E000}fnref:1\u{E001}.", "\u{E000}1\u{E001}."])
+	func footnoteSentinelsEndURLs(url: String, sentinel: String) {
+		let href = url.hasPrefix("www.") ? "http://" + url : url
+		#expect(segments(in: Substring(url + sentinel)) == [.link(url, href), .text(sentinel)])
+	}
+
+	@Test(arguments: [".", "_", "&copy;"], ["\u{E000}fnref:1\u{E001}", "\u{E000}1\u{E001}"])
+	func punctuationBeforeFootnoteStaysOutsideURL(punctuation: String, sentinel: String) {
+		let url = "https://example.com"
+		#expect(segments(in: Substring(url + punctuation + sentinel)) == [.link(url, url), .text(punctuation + sentinel)])
+	}
+
 	private enum Segment: Equatable {
 		case text(String)
 		case link(String, String)

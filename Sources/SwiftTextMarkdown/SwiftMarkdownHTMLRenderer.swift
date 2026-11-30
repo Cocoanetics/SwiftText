@@ -99,9 +99,12 @@ public enum SwiftMarkdownHTMLRenderer {
 
 	/// Resolves entity-containing autolinks while their original source ranges
 	/// are available. Call before rewriting text nodes (for example, footnotes).
-	public static func preservingAutolinkEntities(in document: Document, source: String, options: Options = []) -> Document {
+	/// References matching `footnoteIDs` stay outside links for the later rewrite.
+	public static func preservingAutolinkEntities(
+		in document: Document, source: String, options: Options = [], footnoteIDs: Set<String> = []
+	) -> Document {
 		guard source.contains("&") else { return document }
-		var rewriter = MarkdownAutolinkEntityRewriter(source: source, options: options)
+		var rewriter = MarkdownAutolinkEntityRewriter(source: source, options: options, footnoteIDs: footnoteIDs)
 		return rewriter.visit(document) as? Document ?? document
 	}
 

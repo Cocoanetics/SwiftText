@@ -116,11 +116,13 @@ struct MarkdownAutolinkSource {
 struct MarkdownAutolinkEntityRewriter: MarkupRewriter {
 	var source: MarkdownAutolinkSource
 	let passThroughRawHTML: Bool
+	let footnoteIDs: Set<String>
 	private var insideRawAnchor = false
 
-	init(source: String, options: SwiftMarkdownHTMLRenderer.Options) {
+	init(source: String, options: SwiftMarkdownHTMLRenderer.Options, footnoteIDs: Set<String>) {
 		self.source = MarkdownAutolinkSource(source)
 		passThroughRawHTML = options.contains(.passThroughRawHTML)
+		self.footnoteIDs = footnoteIDs
 	}
 
 	mutating func visitLink(_ link: Link) -> Markup? { link }
@@ -160,7 +162,7 @@ struct MarkdownAutolinkEntityRewriter: MarkupRewriter {
 		var content = MarkdownAutolinkText()
 		for text in texts { content.append(source.text(text)) }
 		guard !content.entities.isEmpty else { return texts }
-		let segments = GFMAutolinkScanner.segments(in: Substring(content.string))
+		let segments = segments(in: content)
 		guard segments.contains(where: { if case .link = $0 { return true }; return false }) else { return texts }
 		return segments.map { segment in
 			switch segment {
@@ -171,5 +173,49 @@ struct MarkdownAutolinkEntityRewriter: MarkupRewriter {
 				return Link(destination: String(href.dropLast(text.count)) + label, Text(label))
 			}
 		}
+	}
+
+	private func segments(in content: MarkdownAutolinkText) -> [GFMAutolinkScanner.Segment] {
+		guard !footnoteIDs.isEmpty else { return GFMAutolinkScanner.segments(in: Substring(content.string)) }
+		// Find references in the parsed text, just as the later footnote rewriter
+		// does. Entities may encode a bracket or part of the identifier itself.
+		let decoded = content.decoded(Substring(content.string))
+		var referenceLengths: [Int] = []
+		let events = scanFootnoteReferences(in: decoded) { id in
+			guard footnoteIDs.contains(id) else { return nil }
+			referenceLengths.append(id.utf8.count + 3) // [^id]
+			return referenceLengths.count - 1
+		}
+		// Map decoded boundaries back to entity-preserving slices. Both the
+		// boundaries and entities are visited in order, without rescanning.
+		var entities = content.entities.makeIterator()
+		var entity = entities.next()
+		var adjustment = 0
+		func sourceIndex(at offset: Int) -> String.Index {
+			while let current = entity,
+			      current.bytes.lowerBound - adjustment + current.value.utf8.count <= offset {
+				adjustment += current.bytes.count - current.value.utf8.count
+				entity = entities.next()
+			}
+			return content.string.utf8.index(content.string.startIndex, offsetBy: offset + adjustment)
+		}
+		var result: [GFMAutolinkScanner.Segment] = []
+		var start = content.string.startIndex
+		var offset = 0
+		for event in events {
+			switch event {
+			case .literal(let text):
+				offset += text.utf8.count
+				let end = sourceIndex(at: offset)
+				result += GFMAutolinkScanner.segments(in: content.string[start..<end])
+				start = end
+			case .reference(let index):
+				offset += referenceLengths[index]
+				let end = sourceIndex(at: offset)
+				result.append(.text(content.string[start..<end]))
+				start = end
+			}
+		}
+		return result
 	}
 }
