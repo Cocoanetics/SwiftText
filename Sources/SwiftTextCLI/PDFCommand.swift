@@ -600,7 +600,9 @@ func markdownToHTML(
 	li.task-list-item input[type="checkbox"] { margin-right: 0.4em; vertical-align: middle; }
 	del { color: #777; }
 	hr { border: none; border-top: 1px solid #ddd; margin: 1.2em 0; }
-	a { color: #0366d6; }
+	a { color: #0366d6; overflow-wrap: break-word; }
+	/* A stylesheet that turns on hyphens: auto must not add hyphens to URLs or code. */
+	a, code, pre { -webkit-hyphens: manual; hyphens: manual; }
 	sup a { text-decoration: none; }
 	.footnote-definition {
 	    margin: 0.8em 0;
