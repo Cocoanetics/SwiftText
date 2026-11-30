@@ -218,4 +218,40 @@ struct FrontMatterTests {
 		#expect(FrontMatterHTML.placeContentsMarker(in: "Example:\n\n    <!-- toc -->\n").placeholder == nil)
 		#expect(FrontMatterHTML.placeContentsMarker(in: "- Example:\n\n  ```\n  [TOC]\n  ```\n").placeholder == nil)
 	}
+
+	/// The print HTML for `render`, as its HTML and PDF output build it; `inferredTitle` is
+	/// the H1's text, the title `render` uses without `--title`.
+	private func renderHTML(_ markdown: String, _ arguments: [String], inferredTitle: String = "Book Title") throws -> String {
+		let command = try Render.parse(["--toc", "--chapter-level", "h2", "--page-break-before", "h2"] + arguments)
+		return command.printHTML(markdown, userCSS: nil, title: command.title ?? inferredTitle, pageNumbers: .none)
+	}
+
+	@Test("with a title page, an opening H1 that is the title is not repeated in the body", arguments: [[], ["--title", "Book Title"]])
+	func titleHeadingDropped(arguments: [String]) throws {
+		let output = try renderHTML("# Book Title\n\n## Chapter One\n\nText.", ["--title-page"] + arguments)
+		#expect(output.contains("<section class=\"titlepage\">\n<h1 class=\"title\">Book Title</h1>"))
+		#expect(output.components(separatedBy: "Book Title</h1>").count == 2)
+		#expect(!output.contains("<h1 id="))
+		#expect(output.contains("<h2 id=\"chapter-one\">Chapter One</h2>"))
+	}
+
+	@Test("the H1 stays when the title differs or there is no title page")
+	func titleHeadingKept() throws {
+		let markdown = "# Book Title\n\n## Chapter One\n\nText."
+		#expect(try renderHTML(markdown, ["--title-page", "--title", "Another Title"]).contains("<h1 id=\"book-title\">Book Title</h1>"))
+		#expect(try renderHTML(markdown, ["--title", "Book Title"]).contains("<h1 id=\"book-title\">Book Title</h1>"))
+	}
+
+	@Test("only an opening ATX or setext H1 matching the title is dropped")
+	func droppingTitleHeading() {
+		let title = "Book Title"
+		#expect(FrontMatterHTML.droppingTitleHeading(title, from: "\n\n# Book Title\n\nText.") == "\nText.")
+		#expect(FrontMatterHTML.droppingTitleHeading(title, from: "# Book Title {#top}\n\nText.") == "\nText.")
+		#expect(FrontMatterHTML.droppingTitleHeading(title, from: "Book Title\n==========\n\nText.") == "\nText.")
+		#expect(FrontMatterHTML.droppingTitleHeading(title, from: "# Book Title\r\n\r\nText.") == "\nText.")
+		for kept in ["## Book Title\n\nText.", "Intro.\n\n# Book Title\n", "<!-- toc -->\n\n# Book Title\n",
+		             "- Book Title\n===\n", "Book Title\n----------\n", "# Other Title\n\nText.", "#Book Title\n"] {
+			#expect(FrontMatterHTML.droppingTitleHeading(title, from: kept) == kept)
+		}
+	}
 }

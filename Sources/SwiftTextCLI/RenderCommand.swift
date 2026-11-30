@@ -136,7 +136,10 @@ struct Render: AsyncParsableCommand {
 	@Option(name: .long, help: "Document title for HTML, PDF, DOCX, and EPUB output. Defaults to the first top-level heading, or the input filename.")
 	var title: String?
 
-	@Flag(name: .long, help: "For HTML and PDF output, start with a title page built from --title, --subtitle and --author (like the EPUB title page).")
+	@Flag(name: .long, help: """
+		For HTML and PDF output, start with a title page built from --title, --subtitle and --author (like the EPUB title page). \
+		An opening H1 with the same text as the title is then left out of the body.
+		""")
 	var titlePage: Bool = false
 
 	@Flag(name: .long, help: "For HTML and PDF output, add a contents page (after the title page, or at a `<!-- toc -->` line): the --chapter-level headings and --toc-depth levels below, as links.")
@@ -269,10 +272,13 @@ struct Render: AsyncParsableCommand {
 	}
 
 	/// The print HTML, with the title page and contents when asked for.
-	private func printHTML(_ markdown: String, userCSS: String?, title: String, pageNumbers: FrontMatter.PageNumbers) -> String {
+	/// With `--title-page`, an opening H1 that reads the same as the title is left out of the body.
+	func printHTML(_ markdown: String, userCSS: String?, title: String, pageNumbers: FrontMatter.PageNumbers) -> String {
+		var markdown = markdown
 		var frontMatter = FrontMatter()
 		if titlePage {
 			frontMatter.titlePage = FrontMatter.TitlePage(title: title, subtitle: subtitle, authors: author)
+			markdown = FrontMatterHTML.droppingTitleHeading(title, from: markdown)
 		}
 		if toc {
 			frontMatter.contents = FrontMatter.Contents(chapterLevel: chapterLevel.numericLevel, depth: tocDepth,

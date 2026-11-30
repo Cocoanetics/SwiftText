@@ -8,6 +8,7 @@
 
 import Foundation
 import SwiftTextEPUB
+import SwiftTextHTML
 
 /// What `markdownToHTML` emits ahead of the body.
 struct FrontMatter {
@@ -244,6 +245,30 @@ enum FrontMatterHTML {
 		}
 		guard found else { return (markdown, nil) }
 		return (lines.joined(separator: "\n"), keepFirst ? "<p>\(token)</p>" : nil)
+	}
+
+	/// The Markdown without its opening H1 when that heading's text is `title`: the title
+	/// page already shows it, so the body would repeat it. Only leading blank lines may
+	/// come before the heading; anything else first (a paragraph, a contents marker)
+	/// keeps it. The text is compared as `--title` is inferred, with a `{#id}` dropped.
+	static func droppingTitleHeading(_ title: String, from markdown: String) -> String {
+		let normalized = markdown.replacingOccurrences(of: "\r\n", with: "\n")
+		let lines = normalized.split(separator: "\n", omittingEmptySubsequences: false)
+		guard let start = lines.firstIndex(where: { !$0.allSatisfy(\.isWhitespace) }) else { return markdown }
+		let end: Int
+		if lines[start].range(of: #"^ {0,3}#([ \t]|$)"#, options: .regularExpression) != nil {
+			end = start
+		} else if start + 1 < lines.count, lines[start + 1].range(of: #"^ {0,3}=+[ \t]*$"#, options: .regularExpression) != nil {
+			// A one-line setext heading; a list item, quote or fence above `===` parses as no heading.
+			end = start + 1
+		} else {
+			return markdown
+		}
+		let heading = lines[start...end].joined(separator: "\n")
+		guard MarkdownToHTML.firstHeadingPlainText(heading, stripHeadingID: true) == title.trimmingCharacters(in: .whitespacesAndNewlines) else {
+			return markdown
+		}
+		return lines[(end + 1)...].joined(separator: "\n")
 	}
 
 	static func titlePage(_ page: FrontMatter.TitlePage) -> String {
