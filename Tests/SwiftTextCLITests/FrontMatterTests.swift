@@ -59,6 +59,39 @@ struct FrontMatterTests {
 		}
 	}
 
+	@Test("numeric en-dash ranges stay together in the title and subtitle")
+	func titlePageNumericRanges() {
+		let output = FrontMatterHTML.titlePage(.init(title: "Huntířov 1844–1849 & <notes>",
+		                                            subtitle: "1–2–3, ١–٢, 1844–\u{2060}1849", authors: []))
+		#expect(output.contains("Huntířov 1844–\u{2060}1849 &amp; &lt;notes&gt;"))
+		#expect(output.contains("1–\u{2060}2–\u{2060}3, ١–\u{2060}٢, 1844–\u{2060}1849"))
+		#expect(!output.contains("\u{2060}\u{2060}"))
+	}
+
+	@Test("en dashes outside numeric ranges and other dash characters stay unchanged")
+	func titlePageOtherDashes() {
+		let text = "A–B, 1–B, A–2, 1 – 2, –2, 1–, 1-2, 1—2"
+		let output = FrontMatterHTML.titlePage(.init(title: text, subtitle: text, authors: []))
+		#expect(output.contains("<h1 class=\"title\">\(text)</h1>"))
+		#expect(output.contains("<p class=\"subtitle\">\(text)</p>"))
+		#expect(!output.contains("\u{2060}"))
+	}
+
+	@Test("contents entry text keeps numeric ranges together without changing heading ids")
+	func contentsNumericRanges() {
+		let output = FrontMatterHTML.contents(.init(chapterLevel: 1, depth: 0, heading: "Contents", pageNumbers: .none),
+		                                      headings: [.init(level: 1, id: "1844–1849", text: "1844–1849 & A–B")])
+		#expect(output.contains("href=\"#1844–1849\">1844–\u{2060}1849 &amp; A–B</a>"))
+	}
+
+	@Test("title-page titles and subtitles balance their lines")
+	func balancedTitlePage() {
+		for selector in [".titlepage h1.title", ".titlepage .subtitle"] {
+			let rule = FrontMatterHTML.css.components(separatedBy: "\n").first { $0.hasPrefix(selector + " {") }
+			#expect(rule?.contains("text-wrap: balance;") == true)
+		}
+	}
+
 	@Test("depth 0 lists chapters only; chapter level h2 lists sections")
 	func depthAndLevel() {
 		#expect(tocEntries(html(depth: 0)).count == 3)

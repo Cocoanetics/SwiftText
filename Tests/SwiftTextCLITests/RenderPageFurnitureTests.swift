@@ -100,6 +100,33 @@ struct RenderPageFurnitureTests {
 		#expect(text(on: first, from: 0, to: 0.08).isEmpty && text(on: first, from: 0.92, to: 1).isEmpty, "the title page carries no furniture")
 	}
 
+	@Test("webkit locates numeric ranges past the title and contents", .timeLimit(.minutes(3)),
+	      arguments: ["Ein Buch", "Pamětní kniha rychty Huntířov 1844–1849"])
+	func webkitNumericRanges(title: String) async throws {
+		let heading = "1844–1849"
+		let document = try await render("# Vorwort\n\nText.\n\n# \(heading)\n\nRange chapter body.\n",
+		                                arguments: ["--running-heads", "--title-page", "--toc", "--title", title])
+		let first = try #require(document.page(at: 0))
+		#expect(text(on: first, from: 0, to: 0.08).isEmpty && text(on: first, from: 0.92, to: 1).isEmpty,
+		        "the title page carries no furniture, including when its title has a range")
+		let chapterIndex = try #require((0..<document.pageCount).first {
+			text(on: document.page(at: $0)!, from: 0.08, to: 0.92).contains("Range chapter body.")
+		})
+		try #require(chapterIndex > 1, "the chapter must follow the front matter")
+		let chapter = try #require(document.page(at: chapterIndex))
+		#expect(text(on: chapter, from: 0.92, to: 1).contains(heading), "the running head follows the range chapter")
+		let contents = try #require(document.page(at: 1))
+		#expect(text(on: contents, from: 0.92, to: 1).isEmpty, "no chapter head on the contents page")
+		#expect(text(on: contents, from: 0.08, to: 0.92).contains("\(heading) \(chapterIndex + 1)"), "the contents lists the chapter's page")
+		let outline = try #require(document.outlineRoot)
+		let entries = (0..<outline.numberOfChildren).compactMap { outline.child(at: $0) }
+		#expect(entries.first?.destination?.page.map(document.index(for:)) == 0, "the title bookmark targets the title page")
+		let entry = try #require(entries.first { $0.label == heading })
+		#expect(entry.destination?.page.map(document.index(for:)) == chapterIndex, "the chapter bookmark skips earlier range occurrences")
+		let targets = contents.annotations.compactMap { ($0.action as? PDFActionGoTo)?.destination ?? $0.destination }
+		#expect(targets.compactMap { $0.page.map(document.index(for:)) }.sorted() == [2, chapterIndex], "contents links target the body chapters")
+	}
+
 	@Test("the webkit engine follows a chapter heading that wraps: head, outline and link", .timeLimit(.minutes(2)))
 	func webkitWrappingChapterHeading() async throws {
 		let long = "Ein ziemlich langer Kapiteltitel der sicher über mehrere Zeilen umbricht"

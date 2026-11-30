@@ -384,6 +384,8 @@ public final class FontBook {
 		var currentText = String.UnicodeScalarView()
 		var currentFont: Font?
 		for scalar in text.unicodeScalars {
+			// WORD JOINER affects line breaking but has no glyph or advance.
+			if scalar == "\u{2060}" { continue }
 			let resolved = coveringFont(for: scalar, primary: primary, style: style)
 			if let current = currentFont, current.key == resolved.key {
 				currentText.append(scalar)

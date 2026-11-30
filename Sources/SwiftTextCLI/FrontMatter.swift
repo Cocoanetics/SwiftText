@@ -247,9 +247,9 @@ enum FrontMatterHTML {
 	}
 
 	static func titlePage(_ page: FrontMatter.TitlePage) -> String {
-		var html = "<section class=\"titlepage\">\n<h1 class=\"title\">\(escape(page.title))</h1>\n"
+		var html = "<section class=\"titlepage\">\n<h1 class=\"title\">\(escape(keepingNumericRangesTogether(page.title)))</h1>\n"
 		if let subtitle = page.subtitle, !subtitle.isEmpty {
-			html += "<p class=\"subtitle\">\(escape(subtitle))</p>\n"
+			html += "<p class=\"subtitle\">\(escape(keepingNumericRangesTogether(subtitle)))</p>\n"
 		}
 		for author in page.authors where !author.isEmpty {
 			html += "<p class=\"author\">\(escape(author))</p>\n"
@@ -273,7 +273,7 @@ enum FrontMatterHTML {
 		var html = "<table class=\"toc-list\">\n"
 		for entry in entries {
 			let indent = max(entry.level - top, 0)
-			html += "<tr><td class=\"toc-text toc-depth-\(indent)\"><a href=\"#\(escape(entry.id, attribute: true))\">\(escape(entry.text))</a></td>"
+			html += "<tr><td class=\"toc-text toc-depth-\(indent)\"><a href=\"#\(escape(entry.id, attribute: true))\">\(escape(keepingNumericRangesTogether(entry.text)))</a></td>"
 			switch pageNumbers {
 			case .none:
 				html += "</tr>\n"
@@ -288,8 +288,8 @@ enum FrontMatterHTML {
 
 	static let css = """
 	.titlepage { padding-top: 6cm; text-align: center; page-break-after: always; break-after: page; }
-	.titlepage h1.title { font-size: 2.6em; border: none; margin: 0 0 0.4em; page-break-before: auto; break-before: auto; }
-	.titlepage .subtitle { font-size: 1.4em; color: #555; margin: 0 0 2.5em; }
+	.titlepage h1.title { font-size: 2.6em; border: none; margin: 0 0 0.4em; page-break-before: auto; break-before: auto; text-wrap: balance; }
+	.titlepage .subtitle { font-size: 1.4em; color: #555; margin: 0 0 2.5em; text-wrap: balance; }
 	.titlepage .author { font-size: 1.15em; margin: 0.2em 0; }
 	nav.toc { page-break-after: always; break-after: page; }
 	nav.toc .toc-title { font-size: 2em; font-weight: 600; margin: 0 0 0.8em; }
@@ -304,6 +304,11 @@ enum FrontMatterHTML {
 	nav.toc .toc-page { width: 2.5em; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 	nav.toc .toc-pending { visibility: hidden; }
 	"""
+
+	/// A word joiner removes the break opportunity after an en dash between digits.
+	private static func keepingNumericRangesTogether(_ value: String) -> String {
+		value.replacingOccurrences(of: #"(?<=\d)–(?=\d)"#, with: "–\u{2060}", options: .regularExpression)
+	}
 
 	private static func escape(_ value: String, attribute: Bool = false) -> String {
 		escapeHTMLMetadata(value, attribute: attribute)

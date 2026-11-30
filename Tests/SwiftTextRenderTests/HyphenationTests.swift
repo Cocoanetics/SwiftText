@@ -103,6 +103,19 @@ struct HyphenationTests {
 		#expect(none == ["Donaudampfschifffahrt"])
 	}
 
+	@Test("WORD JOINER keeps numeric ranges intact without a glyph or advance", arguments: [40.0, 100.0])
+	func numericRangeJoiner(width: Double) async throws {
+		let lines = try await layout(hyphens: "manual", lang: nil, text: "Prefix 1844–\u{2060}1849", width: width)
+		#expect(lines == ["Prefix", "1844–1849"])
+		let fonts = FontBook()
+		fonts.systemFallbackEnabled = false
+		let runs = fonts.resolveRuns("1844–\u{2060}1849", style: .initial)
+		#expect(runs.map(\.text).joined() == "1844–1849")
+		#expect(runs.reduce(0) { $0 + $1.font.width(of: $1.text, size: 16) }
+		        == fonts.font(for: .initial).width(of: "1844–1849", size: 16))
+		#expect(!preferredLineBreakOffsets(in: "1844–\u{2060}1849").contains(5))
+	}
+
 	// MARK: - Helpers
 
 	private func pieces(_ word: String, _ hyphenator: Hyphenator) -> String {
