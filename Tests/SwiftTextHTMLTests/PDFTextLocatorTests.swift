@@ -62,6 +62,16 @@ struct PDFTextLocatorTests {
 		#expect(PDFTextLocator.compact("ΟΣ") == "οσ")
 	}
 
+	@Test("compact ignores WORD JOINER when locating numeric ranges")
+	func compactWordJoiner() throws {
+		#expect(PDFTextLocator.compact("Jahre 1844–\u{2060}1849") == "jahre1844–1849")
+		let document = try makeDocument(["Jahre 1844–1849", "Jahre 1844–1849"])
+		let locator = PDFTextLocator(document: document)
+		let found = try #require(locator.locate("Jahre 1844–\u{2060}1849", occurrence: 1))
+		#expect(found.pageIndex == 1)
+		#expect(found.bounds.height > 0)
+	}
+
 	@Test("compact folds ligatures to their letters")
 	func compactLigatures() {
 		#expect(PDFTextLocator.compact("Sto\u{FB00}wechsel Be\u{FB01}nde Au\u{FB02}age E\u{FB03}zienz \u{FB04}") == "stoffwechselbefindeauflageeffizienzffl")

@@ -7,7 +7,7 @@ import PDFKit
 /// A heading that wraps has a line break in the PDF where the DOM text has a space,
 /// and one that hyphenates gains a hyphen there, so PDFKit's `findString` does not
 /// match it. The locator compares *compacted* text instead: every whitespace and
-/// hyphen character removed and the rest lowercased (fonts draw `ff`/`fi`/`fl` as one glyph
+/// hyphen character and WORD JOINER removed and the rest lowercased (fonts draw `ff`/`fi`/`fl` as one glyph
 /// that PDFKit reports as a ligature code point, so compatibility forms are folded first; CSS `text-transform` prints a
 /// case the DOM text doesn't have). Occurrences are counted on the same compacted
 /// text on the DOM side, see ``occurrenceScript``.
@@ -46,13 +46,13 @@ package struct PDFTextLocator {
 
 	private static func isIgnored(_ scalar: Unicode.Scalar) -> Bool {
 		switch scalar.value {
-		case 0x2D, 0xAD, 0x2010, 0x2011: return true
+		case 0x2D, 0xAD, 0x2010, 0x2011, 0x2060: return true
 		default: return scalar.properties.isWhitespace
 		}
 	}
 
 	/// One scalar in compared form: NFKC (per scalar, so it only ever expands and never merges
-	/// neighbours), then whitespace and hyphens dropped, then lowercased.
+	/// neighbours), then whitespace, hyphens and WORD JOINER dropped, then lowercased.
 	private static func fold(_ scalar: Unicode.Scalar) -> String {
 		if scalar.isASCII { return isIgnored(scalar) ? "" : Character(scalar).lowercased() }
 		var result = ""
@@ -62,7 +62,7 @@ package struct PDFTextLocator {
 		return result
 	}
 
-	/// `text` with compatibility forms (ligatures) folded, without whitespace and hyphens, lowercased: the form both sides are compared in.
+	/// `text` with compatibility forms (ligatures) folded, without whitespace, hyphens and WORD JOINER, lowercased: the form both sides are compared in.
 	package static func compact(_ text: String) -> String {
 		var result = ""
 		for scalar in text.unicodeScalars { result += fold(scalar) }
@@ -74,7 +74,7 @@ package struct PDFTextLocator {
 	/// matches of `searchText` in the compacted text that precedes `element`.
 	package static let occurrenceScript = """
 	// NFKC and lowercased one character at a time: a whole-string toLowerCase() picks a final sigma by context, which the Swift side does not.
-	const compact = s => Array.from(Array.from(s, c => c.normalize('NFKC')).join('').replace(/[\\s\\-\\u00AD\\u2010\\u2011]+/g, ''), c => c.toLowerCase()).join('');
+	const compact = s => Array.from(Array.from(s, c => c.normalize('NFKC')).join('').replace(/[\\s\\-\\u00AD\\u2010\\u2011\\u2060]+/g, ''), c => c.toLowerCase()).join('');
 	function occurrencesBefore(element, searchText) {
 		const needle = compact(searchText);
 		if (!needle) return 0;
