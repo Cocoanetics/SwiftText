@@ -281,6 +281,17 @@ extension LayoutEngine {
 				// Soft hyphens are break opportunities, not glyphs: they leave the
 				// text and reappear as a visible hyphen where a line breaks at one.
 				let (rawWord, softHyphenBreaks) = removingSoftHyphens(from: sourceWord, style: style)
+				// Font resolution omits WORD JOINER. Retain its forbidden break offsets
+				// in the visible text so a range stays intact without painting the control.
+				var joinedOffsets = Set<Int>()
+				var visibleOffset = 0
+				for character in rawWord {
+					if character == "\u{2060}" {
+						joinedOffsets.insert(visibleOffset)
+					} else {
+						visibleOffset += 1
+					}
+				}
 				// Split the word into runs that share one font (font fallback), then
 				// shape each Arabic run into presentation forms. Shaping stays in
 				// logical order (one glyph per scalar) so the later bidi pass can
@@ -361,7 +372,9 @@ extension LayoutEngine {
 						}
 						hyphenBreaks.subtract(preferredBreaks)
 						hyphenBreaks = hyphenBreaks.filter { $0 > 0 && $0 < units.count }
+						hyphenBreaks.subtract(joinedOffsets)
 						preferredBreaks.formUnion(hyphenBreaks)
+						preferredBreaks.subtract(joinedOffsets)
 					}
 					var chunkText = ""
 					var chunkWidth = 0.0
@@ -492,7 +505,7 @@ private func removingSoftHyphens(from word: String, style: ComputedStyle) -> (wo
 			if style.hyphens != .none, count > 0 { breaks.insert(count) }
 		} else {
 			cleaned.append(character)
-			count += 1
+			if character != "\u{2060}" { count += 1 }
 		}
 	}
 	return (cleaned, breaks)

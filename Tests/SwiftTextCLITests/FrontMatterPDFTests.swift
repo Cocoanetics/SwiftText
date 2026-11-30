@@ -7,7 +7,8 @@ import Testing
 @Suite("render PDF title page and contents", .serialized)
 @MainActor
 struct FrontMatterPDFTests {
-	private func render(engine: String, footnotes: String = "section", css: String? = nil) async throws -> PDFDocument {
+	private func render(engine: String, footnotes: String = "section", css: String? = nil,
+	                    title: String = "Ein Buch", subtitle: String = "Ein Untertitel") async throws -> PDFDocument {
 		let lorem = "Lorem ipsum dolor sit amet, consetetur sadipscing elitr, sed diam nonumy eirmod tempor invidunt ut labore et dolore magna aliquyam erat, sed diam voluptua. "
 		let markdown = (1...3).map { chapter in
 			let sections = (1...2).map { section in
@@ -21,7 +22,7 @@ struct FrontMatterPDFTests {
 		let input = directory.appendingPathComponent("buch.md")
 		let output = directory.appendingPathComponent("buch.pdf")
 		try markdown.write(to: input, atomically: true, encoding: .utf8)
-		var arguments = [input.path, "-o", output.path, "--engine", engine, "--title", "Ein Buch", "--subtitle", "Ein Untertitel",
+		var arguments = [input.path, "-o", output.path, "--engine", engine, "--title", title, "--subtitle", subtitle,
 		                 "--author", "A. Autor", "--language", "de", "--page-break-before", "h1", "--toc-depth", "1",
 		                 "--title-page", "--toc", "--footnotes", footnotes]
 		if let css {
@@ -56,6 +57,14 @@ struct FrontMatterPDFTests {
 			#expect(match.bounds(for: page).maxY > 0)
 			#expect(pageNumber > 2, "\(heading) must come after the contents")
 		}
+	}
+
+	@Test("title-page numeric ranges have no line break or visible joiner", .timeLimit(.minutes(3)), arguments: ["webkit", "swift"])
+	func titlePageNumericRanges(engine: String) async throws {
+		let document = try await render(engine: engine, title: "Pamětní kniha rychty Huntířov 1844–1849", subtitle: "Years 1844–1849")
+		let first = try #require(document.page(at: 0)?.string).replacingOccurrences(of: "\u{2060}", with: "")
+		#expect(first.components(separatedBy: "1844–1849").count == 3, "both ranges must be intact: \(first)")
+		#expect(!first.contains("�") && !first.contains("?"), "no missing-glyph replacement: \(first)")
 	}
 
 	@Test("the swift engine numbers the contents too", .timeLimit(.minutes(3)))

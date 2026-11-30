@@ -31,6 +31,8 @@ func preferredLineBreakOffsets(in word: String) -> Set<Int> {
 	var utf16Offset = 0
 	var offsets = Set<Int>()
 	for character in word {
+		// UAX #14 WJ: neither side of WORD JOINER is a break opportunity.
+		if character == "\u{2060}" { offsets.remove(utf16Offset) }
 		utf16Offset += character.utf16.count
 		if utf16Offset < length,
 		   character.unicodeScalars.count == 1,
