@@ -156,7 +156,9 @@ public enum MarkdownToHTML {
 	tr:nth-child(even) td { background: #f9f9f9; }
 	img { max-width: 100%; height: auto; }
 	hr { border: none; border-top: 1px solid #ddd; margin: 1.2em 0; }
-	a { color: #0366d6; }
+	a { color: #0366d6; overflow-wrap: break-word; }
+	/* A stylesheet that turns on hyphens: auto must not add hyphens to URLs or code. */
+	a, code, pre { -webkit-hyphens: manual; hyphens: manual; }
 	del { color: #777; }
 	li.task-list-item { list-style: none; margin-left: -1.2em; }
 	li.task-list-item input[type="checkbox"] { margin-right: 0.4em; vertical-align: middle; }
