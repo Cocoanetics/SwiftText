@@ -30,14 +30,17 @@ struct MarkdownGFMExtensionsTests {
 		#expect(html.contains(#"<a href="https://example.com">https://example.com</a>"#))
 	}
 
-	@Test func bareURLDoesNotAutolinkYet() {
-		// swift-markdown's default Document(parsing:) does not enable the GFM
-		// bare-URL autolink extension. The legacy parser didn't either, so this
-		// is a documented limitation rather than a regression. If we want bare
-		// autolinks later, we'd post-process Text nodes with a URL regex.
-		let html = MarkdownToHTML.convert("Visit https://example.com today.")
-		#expect(!html.contains("<a href"))
-		#expect(html.contains("https://example.com"))
+	@Test func bareURLAutolinks() {
+		let markdown = """
+		Bare: https://legalenglish.me/review-x/
+
+		Angle: <https://legalenglish.me/review-x/>
+		"""
+		let html = MarkdownToHTML.convert(markdown)
+		#expect(html == """
+		<p>Bare: <a href="https://legalenglish.me/review-x/">https://legalenglish.me/review-x/</a></p>
+		<p>Angle: <a href="https://legalenglish.me/review-x/">https://legalenglish.me/review-x/</a></p>
+		""")
 	}
 
 	@Test func hardLineBreak() {
