@@ -277,8 +277,9 @@ struct Render: AsyncParsableCommand {
 		var markdown = markdown
 		var frontMatter = FrontMatter()
 		if titlePage {
-			frontMatter.titlePage = FrontMatter.TitlePage(title: title, subtitle: subtitle, authors: author)
-			markdown = FrontMatterHTML.droppingTitleHeading(title, from: markdown)
+			let dropped = FrontMatterHTML.droppingTitleHeading(title, from: markdown)
+			markdown = dropped.markdown
+			frontMatter.titlePage = FrontMatter.TitlePage(title: title, subtitle: subtitle, authors: author, id: dropped.id)
 		}
 		if toc {
 			frontMatter.contents = FrontMatter.Contents(chapterLevel: chapterLevel.numericLevel, depth: tocDepth,

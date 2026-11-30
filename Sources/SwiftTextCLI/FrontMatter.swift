@@ -16,6 +16,8 @@ struct FrontMatter {
 		var title: String
 		var subtitle: String?
 		var authors: [String]
+		/// The anchor of the body H1 the title page stands in for, so links to it still land.
+		var id: String?
 	}
 
 	/// How the contents page shows page numbers.
@@ -251,28 +253,23 @@ enum FrontMatterHTML {
 	/// page already shows it, so the body would repeat it. Only leading blank lines may
 	/// come before the heading; anything else first (a paragraph, a contents marker)
 	/// keeps it. The text is compared as `--title` is inferred, with a `{#id}` dropped.
-	static func droppingTitleHeading(_ title: String, from markdown: String) -> String {
-		let normalized = markdown.replacingOccurrences(of: "\r\n", with: "\n")
+	/// `id` is the anchor the heading had in the body, for the title page to carry instead.
+	static func droppingTitleHeading(_ title: String, from markdown: String) -> (markdown: String, id: String?) {
+		// The heading's line numbers count "\r\n" and a lone "\r" as one line ending each.
+		let normalized = markdown.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+		guard let heading = MarkdownToHTML.openingHeading(normalized, stripHeadingID: true), heading.level == 1,
+		      heading.text == title.trimmingCharacters(in: .whitespacesAndNewlines) else { return (markdown, nil) }
 		let lines = normalized.split(separator: "\n", omittingEmptySubsequences: false)
-		guard let start = lines.firstIndex(where: { !$0.allSatisfy(\.isWhitespace) }) else { return markdown }
-		let end: Int
-		if lines[start].range(of: #"^ {0,3}#([ \t]|$)"#, options: .regularExpression) != nil {
-			end = start
-		} else if start + 1 < lines.count, lines[start + 1].range(of: #"^ {0,3}=+[ \t]*$"#, options: .regularExpression) != nil {
-			// A one-line setext heading; a list item, quote or fence above `===` parses as no heading.
-			end = start + 1
-		} else {
-			return markdown
-		}
-		let heading = lines[start...end].joined(separator: "\n")
-		guard MarkdownToHTML.firstHeadingPlainText(heading, stripHeadingID: true) == title.trimmingCharacters(in: .whitespacesAndNewlines) else {
-			return markdown
-		}
-		return lines[(end + 1)...].joined(separator: "\n")
+		guard heading.lines.upperBound <= lines.count else { return (markdown, nil) }
+		let source = lines[(heading.lines.lowerBound - 1)..<heading.lines.upperBound].joined(separator: "\n")
+		let id = headings(in: MarkdownToHTML.convert(source, options: [.headingIDs])).first?.id
+		return (lines[heading.lines.upperBound...].joined(separator: "\n"), id)
 	}
 
 	static func titlePage(_ page: FrontMatter.TitlePage) -> String {
-		var html = "<section class=\"titlepage\">\n<h1 class=\"title\">\(escape(keepingNumericRangesTogether(page.title)))</h1>\n"
+		// The anchor sits on the section: an `<h1 id>` would be read as a chapter by `headings(in:)`.
+		let id = page.id.map { " id=\"\(escape($0, attribute: true))\"" } ?? ""
+		var html = "<section class=\"titlepage\"\(id)>\n<h1 class=\"title\">\(escape(keepingNumericRangesTogether(page.title)))</h1>\n"
 		if let subtitle = page.subtitle, !subtitle.isEmpty {
 			html += "<p class=\"subtitle\">\(escape(keepingNumericRangesTogether(subtitle)))</p>\n"
 		}
