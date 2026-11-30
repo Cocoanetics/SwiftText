@@ -7,7 +7,7 @@ import Markdown
 /// emphasis, links, images, lists (including task lists and nested lists with
 /// mixed markers), code, fenced + indented code blocks, tables with column
 /// alignment, blockquotes, GitHub/DocC alert callouts, angle-bracket autolinks
-/// and bare URL/www/e-mail autolink literals, setext
+/// and bare URL/www/e-mail/protocol autolink literals, setext
 /// headings, link reference definitions, and strikethrough.
 ///
 /// This renderer does NOT handle the `[^id]` / `[^id]: …` footnote extension
@@ -26,7 +26,8 @@ import Markdown
 ///   typographic characters already present in the source untouched.
 /// - Output is the inline HTML fragment — no `<html>`/`<body>` wrapper.
 /// - Autolink literals are found in parsed text. Markdown formatting within a
-///   URL splits it, and backslash escapes/entities have already been decoded.
+///   URL splits it, and backslash escapes have already been decoded. Supplying
+///   the original source preserves named entity suffix boundaries as well.
 public enum SwiftMarkdownHTMLRenderer {
 
 	/// Rendering options.
@@ -93,7 +94,15 @@ public enum SwiftMarkdownHTMLRenderer {
 
 	public static func convert(_ markdown: String, options: Options = []) -> String {
 		let document = Document(parsing: markdown, options: [.disableSmartOpts])
-		return convert(document: document, options: options)
+		return convert(document: document, options: options, source: markdown)
+	}
+
+	/// Resolves entity-containing autolinks while their original source ranges
+	/// are available. Call before rewriting text nodes (for example, footnotes).
+	public static func preservingAutolinkEntities(in document: Document, source: String, options: Options = []) -> Document {
+		guard source.contains("&") else { return document }
+		var rewriter = MarkdownAutolinkEntityRewriter(source: source, options: options)
+		return rewriter.visit(document) as? Document ?? document
 	}
 
 	/// Renders an already-parsed `Document` to the same HTML fragment shape as
@@ -106,13 +115,16 @@ public enum SwiftMarkdownHTMLRenderer {
 	/// - Parameter citationFiles: With ``Options/linkCitations``, a file name per reference
 	///   number whose list item lives in another document (an EPUB chapter file), so
 	///   the link reads `<a href="file#citation-n">`. Numbers not listed link in-page.
+	/// - Parameter source: The original Markdown matching the document's source
+	///   ranges, so autolinks can distinguish entity suffixes from literal text.
 	public static func convert(document: Document, options: Options = [], citationNumbers: Set<Int>? = nil,
-	                           citationFiles: [Int: String] = [:]) -> String {
+	                           citationFiles: [Int: String] = [:], source: String? = nil) -> String {
 		var renderer = HTMLRenderer(options: options)
 		renderer.citationFiles = citationFiles
 		renderer.referenceNumbers = citationNumbers ?? []
 		renderer.hasSharedCitationNumbers = citationNumbers != nil
-		renderer.visit(document)
+		let prepared = source.map { preservingAutolinkEntities(in: document, source: $0, options: options) } ?? document
+		renderer.visit(prepared)
 		return renderer.flush()
 	}
 }

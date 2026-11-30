@@ -47,7 +47,7 @@ enum ChapterSplitter {
 	/// listed but still needs an id). `tocDepth` is how many heading levels below
 	/// `chapterLevel` are collected as nested table-of-contents entries.
 	static func split(document: Document, chapterLevel: Int, tocDepth: Int = 0, titleFallback: String,
-	                  footnotes: [MarkdownFootnoteParser.Definition] = [], linkCitations: Bool = false) -> [EpubChapter] {
+	                  footnotes: [MarkdownFootnoteParser.Definition] = [], linkCitations: Bool = false, source: String? = nil) -> [EpubChapter] {
 		let level = max(1, min(chapterLevel, 6))
 		let blocks = document.children.compactMap { $0 as? BlockMarkup }
 
@@ -81,7 +81,7 @@ enum ChapterSplitter {
 			let isFrontmatter = run.heading == nil
 			chapterNumber += 1
 			let id = ids[chapterNumber - 1]
-			let (body, headingIDs) = renderBody(run.blocks, footnotes: footnotes, citations: citations?.relative(to: id))
+			let (body, headingIDs) = renderBody(run.blocks, footnotes: footnotes, citations: citations?.relative(to: id), source: source)
 			let (title, titleHeadingCount) = chapterTitle(from: run.blocks, fallback: titleFallback)
 			var chapter = EpubChapter(id: id, title: title, bodyXHTML: body, isFrontmatter: isFrontmatter)
 			if !isFrontmatter && tocDepth > 0 {
@@ -160,18 +160,18 @@ enum ChapterSplitter {
 	/// appended as footnote asides, so each chapter file is self-contained.
 	/// Headings get ids (the nav's link targets), returned in document order.
 	private static func renderBody(_ blocks: [BlockMarkup], footnotes: [MarkdownFootnoteParser.Definition],
-	                               citations: (numbers: Set<Int>, files: [Int: String])?) -> (body: String, headingIDs: [String?]) {
+	                               citations: (numbers: Set<Int>, files: [Int: String])?, source: String?) -> (body: String, headingIDs: [String?]) {
 		let subdocument = Document(blocks, inheritSourceRange: false)
 		let options: SwiftMarkdownHTMLRenderer.Options = citations == nil ? [.xhtml] : [.xhtml, .linkCitations]
 		guard !footnotes.isEmpty else {
 			let body = SwiftMarkdownHTMLRenderer.convert(document: subdocument, options: options.union(.headingIDs),
-			                                             citationNumbers: citations?.numbers, citationFiles: citations?.files ?? [:])
+			                                             citationNumbers: citations?.numbers, citationFiles: citations?.files ?? [:], source: source)
 			return (body, headingIDs(in: body))
 		}
 		let state = EpubFootnoteState(definitions: footnotes)
 		state.citationNumbers = citations?.numbers
 		state.citationFiles = citations?.files ?? [:]
-		let body = state.render(subdocument, options: options.union(.headingIDs))
+		let body = state.render(subdocument, options: options.union(.headingIDs), source: source)
 		let expanded = state.expandReferences(in: body)
 		let section = state.renderFootnotesSection(options: options)
 		return (section.isEmpty ? expanded : expanded + "\n" + section, headingIDs(in: body))
