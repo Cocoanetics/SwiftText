@@ -18,24 +18,32 @@ on:
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  # Matches the last successful macOS lint run on main (2026-12-01).
+  SWIFTLINT_VERSION: "0.65.1"
 
 jobs:
   lint:
-    # macOS + Homebrew SwiftLint keeps CI aligned with the local pre-commit
-    # hook (Scripts/hooks/pre-commit) — same binary, same rule set, no version
-    # drift between dev and CI.
-    runs-on: xcode-27
+    # Lint on Linux so it does not compete with builds for macOS capacity.
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
-      # SwiftLint reads the selected Xcode's Swift: 6.4, like the build lanes.
-      - name: Select Xcode 27.1
-        uses: maxim-lobanov/setup-xcode@v1
-        with:
-          xcode-version: "27.1"
       - name: Install SwiftLint
-        run: brew install swiftlint
+        run: |
+          tool_dir="${RUNNER_TEMP}/swiftlint"
+          mkdir -p "$tool_dir"
+          curl -fsSL "https://github.com/realm/SwiftLint/releases/download/${SWIFTLINT_VERSION}/swiftlint_linux_amd64.zip" -o "${RUNNER_TEMP}/swiftlint.zip"
+          unzip -j "${RUNNER_TEMP}/swiftlint.zip" swiftlint-static -d "$tool_dir"
+          mv "$tool_dir/swiftlint-static" "$tool_dir/swiftlint"
+          chmod +x "$tool_dir/swiftlint"
+          echo "$tool_dir" >> "$GITHUB_PATH"
       - name: SwiftLint version
-        run: swiftlint --version
+        run: |
+          swiftlint --version
+          test "$(swiftlint --version)" = "$SWIFTLINT_VERSION"
+      # The static binary skips SourceKit-only statement_position; list rules
+      # so platform limitations remain visible in the CI log.
+      - name: SwiftLint rules
+        run: swiftlint rules --enabled
       - name: Lint
         run: swiftlint lint --strict --quiet
