@@ -20,6 +20,8 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
   # Matches the last successful macOS lint run on main (2026-12-01).
   SWIFTLINT_VERSION: "0.65.1"
+  # Published SHA-256 for swiftlint_linux_amd64.zip; update with the version.
+  SWIFTLINT_SHA256: "caeed6f4a679c35539ffaf124f6c4ab4a8416917f7d8796279dc52b74026059d"
 
 jobs:
   lint:
@@ -33,6 +35,7 @@ jobs:
           tool_dir="${RUNNER_TEMP}/swiftlint"
           mkdir -p "$tool_dir"
           curl -fsSL "https://github.com/realm/SwiftLint/releases/download/${SWIFTLINT_VERSION}/swiftlint_linux_amd64.zip" -o "${RUNNER_TEMP}/swiftlint.zip"
+          printf '%s  %s\n' "$SWIFTLINT_SHA256" "${RUNNER_TEMP}/swiftlint.zip" | sha256sum --check --strict
           unzip -j "${RUNNER_TEMP}/swiftlint.zip" swiftlint-static -d "$tool_dir"
           mv "$tool_dir/swiftlint-static" "$tool_dir/swiftlint"
           chmod +x "$tool_dir/swiftlint"
