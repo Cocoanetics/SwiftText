@@ -58,6 +58,17 @@ public enum MarkdownToHTML {
 		return nil
 	}
 
+	/// The document's first block when it is a heading: its level and its plain text as
+	/// ``firstHeadingPlainText(_:stripHeadingID:)`` reads it. Nil when another block comes first;
+	/// link reference definitions are no block, so they may stand before the heading.
+	public static func openingHeading(_ markdown: String, stripHeadingID: Bool = false) -> (level: Int, text: String)? {
+		let document = Document(parsing: markdown, options: [.disableSmartOpts])
+		guard let heading = document.child(at: 0) as? Heading else { return nil }
+		var text = swiftMarkdownPlainText(of: heading).trimmingCharacters(in: .whitespacesAndNewlines)
+		if stripHeadingID { text = SwiftMarkdownHTMLRenderer.splitHeadingID(text).text }
+		return (heading.level, text)
+	}
+
 	/// Default stylesheet for Markdown HTML output.
 	///
 	/// Provides sensible styling for all supported elements: body, headings, paragraphs,

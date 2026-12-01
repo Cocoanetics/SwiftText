@@ -8,6 +8,7 @@
 
 import Foundation
 import SwiftTextEPUB
+import SwiftTextHTML
 
 /// What `markdownToHTML` emits ahead of the body.
 struct FrontMatter {
@@ -15,6 +16,8 @@ struct FrontMatter {
 		var title: String
 		var subtitle: String?
 		var authors: [String]
+		/// The anchor of the body H1 the title page stands in for, so links to it still land.
+		var id: String?
 	}
 
 	/// How the contents page shows page numbers.
@@ -246,8 +249,28 @@ enum FrontMatterHTML {
 		return (lines.joined(separator: "\n"), keepFirst ? "<p>\(token)</p>" : nil)
 	}
 
+	/// The body HTML without its opening H1 when that heading's text is `title`: the title
+	/// page already shows it, so the body would repeat it. `markdown` is what `body` was
+	/// converted from; its first block must be the heading, so a paragraph or a contents
+	/// marker before it keeps it. The text is compared as `--title` is inferred, with a
+	/// `{#id}` dropped. The heading is removed after conversion, so its id stays reserved
+	/// and later headings keep their ids; `id` is that anchor, for the title page to carry.
+	static func droppingTitleHeading(_ title: String, markdown: String, body: String) -> (body: String, id: String?) {
+		guard let heading = MarkdownToHTML.openingHeading(markdown, stripHeadingID: true), heading.level == 1,
+		      heading.text == title.trimmingCharacters(in: .whitespacesAndNewlines),
+		      let open = body.range(of: #"^\s*<h1( id="[^"]*")?>"#, options: .regularExpression),
+		      let close = body.range(of: "</h1>", range: open.upperBound..<body.endIndex) else { return (body, nil) }
+		var rest = body[close.upperBound...]
+		if rest.first == "\n" { rest = rest.dropFirst() }
+		let tag = body[open]
+		let id = tag.range(of: #"id="[^"]*""#, options: .regularExpression).map { unescape(String(tag[$0].dropFirst(4).dropLast())) }
+		return (String(rest), id?.isEmpty == false ? id : nil)
+	}
+
 	static func titlePage(_ page: FrontMatter.TitlePage) -> String {
-		var html = "<section class=\"titlepage\">\n<h1 class=\"title\">\(escape(keepingNumericRangesTogether(page.title)))</h1>\n"
+		// The anchor sits on the section: an `<h1 id>` would be read as a chapter by `headings(in:)`.
+		let id = page.id.map { " id=\"\(escape($0, attribute: true))\"" } ?? ""
+		var html = "<section class=\"titlepage\"\(id)>\n<h1 class=\"title\">\(escape(keepingNumericRangesTogether(page.title)))</h1>\n"
 		if let subtitle = page.subtitle, !subtitle.isEmpty {
 			html += "<p class=\"subtitle\">\(escape(keepingNumericRangesTogether(subtitle)))</p>\n"
 		}

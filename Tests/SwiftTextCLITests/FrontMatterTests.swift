@@ -218,4 +218,65 @@ struct FrontMatterTests {
 		#expect(FrontMatterHTML.placeContentsMarker(in: "Example:\n\n    <!-- toc -->\n").placeholder == nil)
 		#expect(FrontMatterHTML.placeContentsMarker(in: "- Example:\n\n  ```\n  [TOC]\n  ```\n").placeholder == nil)
 	}
+
+	/// The print HTML for `render`, as its HTML and PDF output build it; `inferredTitle` is
+	/// the H1's text, the title `render` uses without `--title`.
+	private func renderHTML(_ markdown: String, _ arguments: [String], inferredTitle: String = "Book Title") throws -> String {
+		let command = try Render.parse(["--toc", "--chapter-level", "h2", "--page-break-before", "h2"] + arguments)
+		return command.printHTML(markdown, userCSS: nil, title: command.title ?? inferredTitle, pageNumbers: .none)
+	}
+
+	@Test("with a title page, an opening H1 that is the title is not repeated in the body", arguments: [[], ["--title", "Book Title"]])
+	func titleHeadingDropped(arguments: [String]) throws {
+		let output = try renderHTML("# Book Title\n\n## Chapter One\n\nText.", ["--title-page"] + arguments)
+		#expect(output.contains("<section class=\"titlepage\" id=\"book-title\">\n<h1 class=\"title\">Book Title</h1>"))
+		#expect(output.components(separatedBy: "Book Title</h1>").count == 2)
+		#expect(!output.contains("<h1 id="))
+		#expect(output.contains("<h2 id=\"chapter-one\">Chapter One</h2>"))
+	}
+
+	@Test("the H1 stays when the title differs or there is no title page")
+	func titleHeadingKept() throws {
+		let markdown = "# Book Title\n\n## Chapter One\n\nText."
+		#expect(try renderHTML(markdown, ["--title-page", "--title", "Another Title"]).contains("<h1 id=\"book-title\">Book Title</h1>"))
+		#expect(try renderHTML(markdown, ["--title", "Book Title"]).contains("<h1 id=\"book-title\">Book Title</h1>"))
+	}
+
+	@Test("only an opening ATX or setext H1 matching the title is dropped")
+	func droppingTitleHeading() throws {
+		func body(_ markdown: String, titlePage: Bool = true) throws -> String {
+			let output = try renderHTML(markdown, titlePage ? ["--title-page"] : [])
+			return String(output[try #require(output.range(of: "</nav>\n")).upperBound...])
+		}
+		for dropped in ["\n\n# Book Title\n\nText.", "# Book Title {#top}\n\nText.", "Book Title\n==========\n\nText.",
+		                "Book\nTitle\n=====\n\nText.", "# Book Title\r\n\r\nText.", "# Book Title\r\rText."] {
+			#expect(try body(dropped).hasPrefix("<p>Text.</p>"), "\(dropped.debugDescription)")
+		}
+		#expect(try body("Book Title\n===\nText.\r\rMore.").hasPrefix("<p>Text.</p>\n<p>More.</p>"))
+		for kept in ["## Book Title\n\nText.", "Intro.\n\n# Book Title\n", "<!-- toc -->\n\n# Book Title\n",
+		             "- Book Title\n===\n", "Book Title\n----------\n", "# Other Title\n\nText.", "#Book Title\n",
+		             "Intro\n# Book Title\n===\n"] {
+			#expect(try body(kept) == body(kept, titlePage: false), "\(kept.debugDescription)")
+		}
+	}
+
+	@Test("link reference definitions above the title H1 still resolve")
+	func titleHeadingAfterReferenceDefinitions() throws {
+		let output = try renderHTML("[home]: https://example.com\n\n# Book Title\n\nSee [home].", ["--title-page"])
+		#expect(output.contains("<a href=\"https://example.com\">home</a>"))
+		#expect(!output.contains("<h1 id="))
+	}
+
+	@Test("the title page keeps the dropped heading's anchor, and later headings keep theirs")
+	func titleHeadingAnchor() throws {
+		let explicit = try renderHTML("# Book Title {#top}\n\nSee [the top](#top).\n\n## Chapter One\n\nText.", ["--title-page"])
+		#expect(explicit.contains("<section class=\"titlepage\" id=\"top\">"))
+		#expect(FrontMatterHTML.headings(in: explicit).map(\.id) == ["chapter-one"])
+
+		let repeated = try renderHTML("# Book Title\n\n## Book Title\n\nText.", ["--title-page"])
+		#expect(repeated.contains("<section class=\"titlepage\" id=\"book-title\">"))
+		#expect(FrontMatterHTML.headings(in: repeated).map(\.id) == ["book-title-1"])
+
+		#expect(!(try renderHTML("# Book Title\n\nText.", ["--title-page", "--title", "Other"])).contains("titlepage\" id="))
+	}
 }
