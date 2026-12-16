@@ -145,6 +145,12 @@ struct Render: AsyncParsableCommand {
 	@Flag(name: .long, help: "For HTML and PDF output, add a contents page (after the title page, or at a `<!-- toc -->` line): the --chapter-level headings and --toc-depth levels below, as links.")
 	var toc: Bool = false
 
+	@Flag(name: .long, inversion: .prefixedNo, help: """
+		For EPUB output, page through the contents after the title page (default). --no-toc-page leaves it out of the reading order; \
+		the reading system's own contents list, built from the same nav document, still lists every chapter.
+		""")
+	var tocPage: Bool = true
+
 	@Option(name: .long, help: "A subtitle shown under the title on the title page (EPUB, or HTML/PDF with --title-page) and added to the EPUB package metadata.")
 	var subtitle: String?
 
@@ -348,7 +354,7 @@ struct Render: AsyncParsableCommand {
 
 		let metadata = epubMetadata(title: title, coverData: coverData, coverFilename: coverFilename)
 		let options = EpubOptions(chapterLevel: chapterLevel.numericLevel, tocDepth: tocDepth, userCSS: userCSS, linkCitations: linkCitations,
-		                          baseURL: baseURL)
+		                          baseURL: baseURL, tocPage: tocPage)
 		try MarkdownToEpub.convert(FrontMatterHTML.placeContentsMarker(in: markdown, keepFirst: false).markdown, to: outputURL, metadata: metadata, options: options)
 	}
 
@@ -392,6 +398,9 @@ struct Render: AsyncParsableCommand {
 			let message = "warning: --identifier, --isbn, --publisher, --rights, --description and the accessibility options "
 				+ "have no effect for \(name) output (EPUB only).\n"
 			FileHandle.standardError.write(Data(message.utf8))
+		}
+		if !tocPage && format != .epub {
+			FileHandle.standardError.write(Data("warning: --no-toc-page has no effect for \(extensionForFormat(format)) output (EPUB only; use --toc for HTML and PDF).\n".utf8))
 		}
 		if filled(seriesIndex) != nil && filled(series) == nil {
 			FileHandle.standardError.write(Data("warning: --series-index has no effect without --series.\n".utf8))
