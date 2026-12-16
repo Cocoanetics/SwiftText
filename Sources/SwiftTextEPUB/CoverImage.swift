@@ -25,8 +25,7 @@ struct CoverImage {
 		guard !data.isEmpty else { return nil }
 		self.data = data
 
-		let bytes = [UInt8](data.prefix(16))
-		let (mediaType, ext) = Self.format(bytes: bytes, filename: originalFilename)
+		let (mediaType, ext) = Self.format(data: data, filename: originalFilename)
 		self.mediaType = mediaType
 		self.path = "images/cover.\(ext)"
 
@@ -39,8 +38,8 @@ struct CoverImage {
 		}
 	}
 
-	/// Maps magic bytes (then a filename extension) to an EPUB core media-type.
-	private static func format(bytes: [UInt8], filename: String?) -> (mediaType: String, ext: String) {
-		EpubImageFormat.sniff(bytes) ?? EpubImageFormat.fromExtension(of: filename) ?? ("image/jpeg", "jpg")
+	/// Maps the contents (then a filename extension) to an EPUB core media-type.
+	private static func format(data: Data, filename: String?) -> (mediaType: String, ext: String) {
+		EpubImageFormat.sniff(data) ?? EpubImageFormat.fromExtension(of: filename) ?? ("image/jpeg", "jpg")
 	}
 }

@@ -5,15 +5,17 @@
 //  resolves to a readable SVG/PNG/JPEG/GIF/WebP file is copied into
 //  `OEBPS/images/` once, listed in the manifest with its media type, and the
 //  chapter's `src` is rewritten to point at the copy. Remote, `data:` and
-//  unreadable sources are left as they are.
+//  unreadable sources are left as they are, and nothing is read from disk unless
+//  the caller gives a base directory.
 
 import Foundation
 
 /// An EPUB core media type and the file extension that goes with it.
 enum EpubImageFormat {
 
-	/// The format read from the leading bytes, or `nil` when they match none.
-	static func sniff(_ bytes: [UInt8]) -> (mediaType: String, ext: String)? {
+	/// The format read from the file's contents, or `nil` when they match none.
+	static func sniff(_ data: Data) -> (mediaType: String, ext: String)? {
+		let bytes = [UInt8](data.prefix(16))
 		if bytes.count >= 3, bytes[0] == 0xFF, bytes[1] == 0xD8, bytes[2] == 0xFF {
 			return ("image/jpeg", "jpg")
 		}
@@ -27,12 +29,41 @@ enum EpubImageFormat {
 		   bytes[8] == 0x57, bytes[9] == 0x45, bytes[10] == 0x42, bytes[11] == 0x50 {                  // WEBP
 			return ("image/webp", "webp")
 		}
-		// SVG is text; look for a leading '<' after any BOM/whitespace.
-		if let first = bytes.first(where: { $0 != 0x20 && $0 != 0x09 && $0 != 0x0A && $0 != 0x0D && $0 != 0xEF && $0 != 0xBB && $0 != 0xBF }),
-		   first == 0x3C {
+		if hasSVGRoot(data) {
 			return ("image/svg+xml", "svg")
 		}
 		return nil
+	}
+
+	/// Whether `data` is XML whose root element is `<svg>` (or `<prefix:svg>`):
+	/// a BOM, the XML declaration, comments, processing instructions and a
+	/// doctype may come first. Other markup, such as HTML or a plist, is not SVG.
+	private static func hasSVGRoot(_ data: Data) -> Bool {
+		var text = String(decoding: data.prefix(64 * 1024), as: UTF8.self)[...]
+		if text.first == "\u{FEFF}" { text = text.dropFirst() }
+		while true {
+			text = text.drop(while: \.isWhitespace)
+			let end: String
+			if text.hasPrefix("<?") {
+				end = "?>"
+			} else if text.hasPrefix("<!--") {
+				end = "-->"
+			} else if text.hasPrefix("<!") {
+				// A doctype; its internal subset (`[…]`) may hold `>` itself.
+				guard let gt = text.firstIndex(of: ">") else { return false }
+				let hasSubset = text[..<gt].contains("[")
+				guard let close = hasSubset ? text.range(of: "]>") : gt..<text.index(after: gt) else { return false }
+				text = text[close.upperBound...]
+				continue
+			} else {
+				break
+			}
+			guard let close = text.range(of: end) else { return false }
+			text = text[close.upperBound...]
+		}
+		guard text.hasPrefix("<") else { return false }
+		let name = text.dropFirst().prefix { !$0.isWhitespace && $0 != ">" && $0 != "/" }
+		return name == "svg" || name.hasSuffix(":svg")
 	}
 
 	/// The format a filename's extension names, or `nil` for anything else.
@@ -61,7 +92,8 @@ struct EpubImage {
 /// Collects the images the chapters reference and rewrites their `src`.
 struct EpubImageCollector {
 	/// The directory relative sources resolve against — the Markdown file's.
-	/// Without one only absolute paths and `file:` URLs are packaged.
+	/// Setting it allows reading local files at all: without one nothing is
+	/// read from disk and every `src` is left as written.
 	let baseURL: URL?
 	/// In-package paths already taken (the cover), so no image overwrites them.
 	private var takenPaths: Set<String>
@@ -103,7 +135,7 @@ struct EpubImageCollector {
 		let key = url.standardizedFileURL.path
 		if let path = pathsByFile[key] { return path + suffix }
 		guard let data = try? Data(contentsOf: url), !data.isEmpty,
-		      let format = EpubImageFormat.sniff([UInt8](data.prefix(16))) ?? EpubImageFormat.fromExtension(of: url.lastPathComponent)
+		      let format = EpubImageFormat.sniff(data)
 		else { return nil }
 
 		let path = uniquePath(for: url, ext: format.ext)
@@ -117,7 +149,7 @@ struct EpubImageCollector {
 	/// `data:` sources and files that don't exist.
 	private func resolvedURL(_ source: String) -> (url: URL, fragment: String?)? {
 		let source = source.trimmingCharacters(in: .whitespaces)
-		guard !source.isEmpty, !source.hasPrefix("#") else { return nil }
+		guard baseURL != nil, !source.isEmpty, !source.hasPrefix("#") else { return nil }
 		if let url = URL(string: source), let scheme = url.scheme?.lowercased(), scheme.count > 1 {
 			guard scheme == "file", FileManager.default.fileExists(atPath: url.path) else { return nil }
 			return (url, url.fragment)
@@ -144,7 +176,7 @@ struct EpubImageCollector {
 			} else if let baseURL {
 				url = baseURL.appendingPathComponent(candidate)
 			} else {
-				continue
+				return nil
 			}
 			if FileManager.default.fileExists(atPath: url.path) { return url }
 		}

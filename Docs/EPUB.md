@@ -142,7 +142,10 @@ Images in the body (`![alt](assets/photo.png)`) are resolved relative to the
 Markdown file — `EpubOptions.baseURL` in the library — as for the PDF. Each
 local SVG, PNG, JPEG, GIF or WebP is copied into `OEBPS/images/` once, listed in
 the manifest with its media type, and the chapter's `src` points at the copy.
-Remote and `data:` sources, and files that can't be read, are left as written.
+A file counts as SVG only when its root element is `<svg>`. Remote and `data:`
+sources, and files that can't be read or aren't one of those formats, are left
+as written. Without a base directory (`--stdin`, or `baseURL: nil`) nothing is
+read from disk, so leave it unset when converting Markdown you don't trust.
 
 Chapter bodies are rendered through the Markdown renderer's XHTML mode
 (`SwiftMarkdownHTMLRenderer` with `.xhtml`), so void elements are self-closed

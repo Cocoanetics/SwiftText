@@ -100,15 +100,41 @@ struct EpubImageTests {
 		#expect(files.filter { $0.path.hasPrefix("OEBPS/images/") }.count == 1)
 	}
 
-	@Test("a native absolute path is packaged without a base directory")
+	@Test("absolute paths are packaged only when a base directory allows reading files")
 	func absolutePaths() throws {
 		let directory = try makeAssets()
 		defer { try? FileManager.default.removeItem(at: directory) }
 		// The platform's own spelling: `/…` here, `C:\…` on Windows.
 		let path = directory.appendingPathComponent("assets").appendingPathComponent("photo.png")
 			.withUnsafeFileSystemRepresentation { String(cString: $0!) }
-		let files = MarkdownToEpub.makeFiles("# One\n\n![p](<\(path)>)\n", metadata: fixedMetadata(), options: EpubOptions())
+		let markdown = "# One\n\n![p](<\(path)>)\n\n![f](\(directory.appendingPathComponent("assets/mark.svg").absoluteString))\n"
+		let elsewhere = FileManager.default.temporaryDirectory
+		let files = MarkdownToEpub.makeFiles(markdown, metadata: fixedMetadata(), options: EpubOptions(baseURL: elsewhere))
 		#expect(string(file(files, "OEBPS/text/ch001.xhtml")).contains(#"src="../images/photo.png""#))
 		#expect(file(files, "OEBPS/images/photo.png")?.data == EpubTests.onePixelPNG)
+		#expect(file(files, "OEBPS/images/mark.svg") != nil)
+
+		// Without one nothing is read from disk.
+		let untrusted = MarkdownToEpub.makeFiles(markdown, metadata: fixedMetadata(), options: EpubOptions())
+		#expect(!untrusted.contains { $0.path.hasPrefix("OEBPS/images/") })
+		#expect(string(file(untrusted, "OEBPS/text/ch001.xhtml")).contains("../images/") == false)
+	}
+
+	@Test("only XML with an <svg> root counts as SVG; other markup is not packaged")
+	func requiresSVGRoot() throws {
+		let directory = try makeAssets()
+		defer { try? FileManager.default.removeItem(at: directory) }
+		let prolog = "\u{FEFF}<?xml version=\"1.0\"?>\n<!-- <html> -->\n<!DOCTYPE svg [<!ENTITY a \"b\">]>\n"
+		try Data((prolog + #"<svg:svg xmlns:svg="http://www.w3.org/2000/svg"/>"#).utf8).write(to: directory.appendingPathComponent("prolog.svg"))
+		try Data("<!DOCTYPE html>\n<html><body><svg/></body></html>".utf8).write(to: directory.appendingPathComponent("page.svg"))
+		try Data(#"<?xml version="1.0"?><plist version="1.0"><dict/></plist>"#.utf8).write(to: directory.appendingPathComponent("settings.plist"))
+
+		let markdown = "# One\n\n![a](prolog.svg)\n\n![b](page.svg)\n\n![c](settings.plist)\n"
+		let files = MarkdownToEpub.makeFiles(markdown, metadata: fixedMetadata(), options: EpubOptions(baseURL: directory))
+		let body = string(file(files, "OEBPS/text/ch001.xhtml"))
+		#expect(body.contains(#"src="../images/prolog.svg""#))
+		#expect(body.contains(#"src="page.svg""#))
+		#expect(body.contains(#"src="settings.plist""#))
+		#expect(files.filter { $0.path.hasPrefix("OEBPS/images/") }.map(\.path) == ["OEBPS/images/prolog.svg"])
 	}
 }
