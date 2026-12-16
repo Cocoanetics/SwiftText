@@ -381,7 +381,8 @@ struct PageBreakTests {
 		#expect(pageCount(data) >= 2)
 		#if canImport(PDFKit)
 		let document = try #require(PDFDocument(data: data))
-		#expect((document.page(at: 0)?.string ?? "").contains("Zwischen"))
+		let firstPageText = try #require(document.page(at: 0)?.string)
+		#expect(firstPageText.contains("Zwischen"))
 		#endif
 	}
 }

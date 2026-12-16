@@ -150,6 +150,16 @@ struct FrontMatterTests {
 		#expect(image == [HeadingEntry(level: 1, id: "c", text: "Chapter & One")])
 	}
 
+	@Test("Unlisted headings remain in the body but are omitted from HTML/PDF contents")
+	func unlistedContents() {
+		let body = markdownToHTML("# Thanks {.unlisted}\n\n# Main {.unnumbered}\n\n## Hidden {.unlisted}\n\n## Visible {.section}",
+		                          paper: .a4, landscape: false)
+		let headings = FrontMatterHTML.headings(in: body)
+		#expect(headings.map(\.text) == ["Thanks", "Main", "Hidden", "Visible"])
+		#expect(headings.map(\.isUnlisted) == [true, false, true, false])
+		#expect(FrontMatterHTML.contentsEntries(headings, chapterLevel: 1, depth: 1).map(\.text) == ["Main", "Visible"])
+	}
+
 	private func place(_ markdown: String, toc: Bool = true) -> String {
 		var frontMatter = FrontMatter()
 		frontMatter.titlePage = .init(title: "Buch", subtitle: nil, authors: [])

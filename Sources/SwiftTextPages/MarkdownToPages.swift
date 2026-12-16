@@ -71,7 +71,7 @@ enum MarkdownPagesBuilder {
 		// Footnote definitions (`[^id]: …`) aren't parsed by swift-markdown — extract them
 		// (and strip them from the source) so `[^id]` references can become real footnotes.
 		let (cleaned, definitions) = extractFootnoteDefinitions(markdown)
-		let document = Document(parsing: cleaned, options: [.disableSmartOpts])
+		let document = MarkdownAttributes.prepare(Document(parsing: cleaned, options: [.disableSmartOpts]), strippingAttributes: true)
 		var visitor = BlockVisitor()
 		visitor.footnoteDefinitions = definitions
 		visitor.visit(document)

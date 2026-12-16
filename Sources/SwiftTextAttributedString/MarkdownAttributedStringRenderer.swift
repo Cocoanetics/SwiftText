@@ -46,7 +46,7 @@ public enum MarkdownAttributedStringRenderer {
 
 		guard !definitions.isEmpty else {
 			let builder = Builder(options: options, resolver: nil)
-			builder.emitBlocks(Document(parsing: cleaned, options: parseOptions).children, EmitContext())
+			builder.emitBlocks(MarkdownAttributes.prepare(Document(parsing: cleaned, options: parseOptions), strippingAttributes: true).children, EmitContext())
 			return builder.result
 		}
 
@@ -54,7 +54,7 @@ public enum MarkdownAttributedStringRenderer {
 		let builder = Builder(options: options, resolver: resolver)
 
 		// Body first so footnote numbers are assigned in source order.
-		builder.emitBlocks(Document(parsing: cleaned, options: parseOptions).children, EmitContext())
+		builder.emitBlocks(MarkdownAttributes.prepare(Document(parsing: cleaned, options: parseOptions), strippingAttributes: true).children, EmitContext())
 		// Then the trailing definitions block (resolves references nested in
 		// definition bodies too).
 		builder.emitFootnoteDefinitions(definitions)
@@ -66,7 +66,7 @@ public enum MarkdownAttributedStringRenderer {
 	/// ``convert(_:options:)`` for that).
 	public static func convert(document: Document, options: Options = []) -> AttributedString {
 		let builder = Builder(options: options, resolver: nil)
-		builder.emitBlocks(document.children, EmitContext())
+		builder.emitBlocks(MarkdownAttributes.prepare(document, strippingAttributes: true).children, EmitContext())
 		return builder.result
 	}
 }
@@ -290,7 +290,7 @@ private final class Builder {
 		var context = EmitContext()
 		context.footnoteDefinition = number
 		let parseOptions: ParseOptions = preserveSmartPunctuation ? [] : [.disableSmartOpts]
-		let blocks = Array(Document(parsing: body, options: parseOptions).children)
+		let blocks = Array(MarkdownAttributes.prepare(Document(parsing: body, options: parseOptions), strippingAttributes: true).children)
 
 		guard !blocks.isEmpty else {
 			append("\(number). ", block: leaf(.paragraph, context), style: .stronglyEmphasized, context)

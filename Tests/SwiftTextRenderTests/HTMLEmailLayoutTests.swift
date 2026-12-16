@@ -21,6 +21,23 @@ struct HTMLEmailLayoutTests {
 
 	// MARK: - Inline images
 
+	@Test("Markdown classes, divs and percentage image dimensions reach PDF layout")
+	func markdownAttributesReachLayout() async throws {
+		let source = "# Copyright {.copyright}\n\n::: {.book .centre}\n![A mark](\(Self.icon)){.mark width=35% height=20}\n:::"
+		let css = "body, p { margin: 0 } .copyright { display: none } .centre { text-align: center }"
+		let root = try await layout(MarkdownToHTML.document(source, stylesheet: css), width: 600)
+		#expect(blocks(root, "h1").isEmpty)
+		#expect(blocks(root, "div").first?.element?.attributeValue("class") == "book centre")
+		let image = try #require(replacedFragments(root).first)
+		guard case .image(_, let metrics, _)? = image.inlineControl else {
+			Issue.record("Expected an image fragment")
+			return
+		}
+		#expect(abs(image.width - 210) < 0.01)
+		#expect(abs(metrics.contentHeight - 20) < 0.01)
+		#expect(abs(image.x - 195) < 0.01)
+	}
+
 	@Test("An inline image sits on the line between the words around it")
 	func inlineImageSharesTheLine() async throws {
 		let root = try await layout("<p>Before <img src=\"\(Self.icon)\" width=\"20\" height=\"20\"> after</p>")

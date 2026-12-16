@@ -621,7 +621,7 @@ public enum HTMLRenderer {
 	private static func collectHeadings(_ box: Box, into headings: inout [(level: Int, title: String, y: Double)]) {
 		guard let block = box as? BlockBox else { return }
 		if let tag = block.element?.localName, tag.count == 2, tag.hasPrefix("h"),
-		   let level = Int(tag.dropFirst()), (1 ... 6).contains(level) {
+		   let level = Int(tag.dropFirst()), (1 ... 6).contains(level), block.element?.attributeValue("class")?.split(whereSeparator: \.isWhitespace).contains("unlisted") != true {
 			let title = headingTitle(block)
 			if !title.isEmpty { headings.append((level, title, block.y)) }
 		}

@@ -65,7 +65,7 @@ enum MarkdownDocxBuilder {
 	}
 
 	private static func blocks(from markdown: String, resolver: MarkdownFootnoteResolver?) -> [DocxWriter.Block] {
-		let document = Document(parsing: markdown, options: [.disableSmartOpts])
+		let document = MarkdownAttributes.prepare(Document(parsing: markdown, options: [.disableSmartOpts]), strippingAttributes: true)
 		var visitor = BlockVisitor(resolver: resolver)
 		visitor.visit(document)
 		return visitor.blocks
@@ -74,7 +74,7 @@ enum MarkdownDocxBuilder {
 	/// Parses inline Markdown into a flat run list. Treats the input as the
 	/// inline content of a paragraph — block-level constructs are ignored.
 	static func runs(fromInline text: String) -> [DocxWriter.Run] {
-		let document = Document(parsing: text, options: [.disableSmartOpts])
+		let document = MarkdownAttributes.prepare(Document(parsing: text, options: [.disableSmartOpts]), strippingAttributes: true)
 		guard let firstParagraph = document.child(at: 0) as? Paragraph else { return [] }
 		return runs(from: firstParagraph, resolver: nil)
 	}

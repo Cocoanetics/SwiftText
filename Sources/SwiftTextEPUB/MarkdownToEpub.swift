@@ -80,6 +80,13 @@ public enum MarkdownToEpub {
 				}
 			}
 		}
+		// Both EPUB navigation formats require an entry. When every chapter
+		// opts out, keep the first body chapter navigable without changing its
+		// title, classes, content or the front matter's reading-order status.
+		if !chapters.contains(where: { !$0.isFrontmatter && !$0.isUnlisted }),
+		   let firstBody = chapters.firstIndex(where: { !$0.isFrontmatter }) {
+			chapters[firstBody].isUnlisted = false
+		}
 
 		let cover = metadata.coverImage.flatMap { CoverImage(data: $0, originalFilename: metadata.coverImageFilename) }
 		return EpubPackageBuilder.build(metadata: metadata, chapters: chapters, cover: cover, userCSS: options.userCSS)

@@ -45,14 +45,14 @@ public enum MarkdownToHTML {
 	/// rendered body keeps — `--` does not become an en dash here while
 	/// staying `--` in the text under it.
 	///
-	/// - Parameter stripHeadingID: Drops a trailing `{#id}` attribute, for output
-	///   rendered with ``SwiftMarkdownHTMLRenderer/Options/headingIDs`` (which hides it).
+	/// - Parameter stripHeadingID: Drops trailing Pandoc attributes (`{#id .class}`),
+	///   matching the visible heading text in rendered output.
 	public static func firstHeadingPlainText(_ markdown: String, stripHeadingID: Bool = false) -> String? {
 		let document = Document(parsing: markdown, options: [.disableSmartOpts])
 		for child in document.children {
 			guard let heading = child as? Heading else { continue }
-			var text = swiftMarkdownPlainText(of: heading).trimmingCharacters(in: .whitespacesAndNewlines)
-			if stripHeadingID { text = SwiftMarkdownHTMLRenderer.splitHeadingID(text).text }
+			let plain = stripHeadingID ? MarkdownAttributes.headingPlainText(heading) : swiftMarkdownPlainText(of: heading)
+			let text = plain.trimmingCharacters(in: .whitespacesAndNewlines)
 			if !text.isEmpty { return text }
 		}
 		return nil
@@ -64,8 +64,8 @@ public enum MarkdownToHTML {
 	public static func openingHeading(_ markdown: String, stripHeadingID: Bool = false) -> (level: Int, text: String)? {
 		let document = Document(parsing: markdown, options: [.disableSmartOpts])
 		guard let heading = document.child(at: 0) as? Heading else { return nil }
-		var text = swiftMarkdownPlainText(of: heading).trimmingCharacters(in: .whitespacesAndNewlines)
-		if stripHeadingID { text = SwiftMarkdownHTMLRenderer.splitHeadingID(text).text }
+		let plain = stripHeadingID ? MarkdownAttributes.headingPlainText(heading) : swiftMarkdownPlainText(of: heading)
+		let text = plain.trimmingCharacters(in: .whitespacesAndNewlines)
 		return (heading.level, text)
 	}
 
