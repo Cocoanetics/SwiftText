@@ -125,8 +125,12 @@ enum EpubPackageBuilder {
 	private static func titlePageXHTML(metadata: EpubMetadata) -> String {
 		var body = "<section epub:type=\"titlepage\" class=\"titlepage\">\n"
 		body += "<h1 class=\"title\">\(XML.escapeText(metadata.title))</h1>\n"
-		if let subtitle = metadata.subtitle, !subtitle.isEmpty {
+		if let subtitle = filled(metadata.subtitle) {
 			body += "<p class=\"subtitle\">\(XML.escapeText(subtitle))</p>\n"
+		}
+		// Between the subtitle and the author, matching the PDF title page.
+		if let series = filled(metadata.series) {
+			body += "<p class=\"series\">\(XML.escapeText(series))</p>\n"
 		}
 		for author in metadata.authors where !author.isEmpty {
 			body += "<p class=\"author\">\(XML.escapeText(author))</p>\n"
@@ -275,10 +279,51 @@ enum EpubPackageBuilder {
 
 	// MARK: - Package document (OPF)
 
+	/// A non-blank metadata string, with surrounding whitespace removed.
+	private static func filled(_ value: String?) -> String? {
+		guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+		return trimmed
+	}
+
+	/// The accessibility properties, each on its own line, or empty when none are set.
+	private static func accessibilityMetadata(_ accessibility: EpubMetadata.Accessibility) -> String {
+		var meta = ""
+		func properties(_ name: String, _ values: [String]) {
+			for value in values {
+				guard let value = filled(value) else { continue }
+				meta += "\n    <meta property=\"\(name)\">\(XML.escapeText(value))</meta>"
+			}
+		}
+		properties("schema:accessMode", accessibility.accessModes)
+		properties("schema:accessModeSufficient", accessibility.accessModesSufficient)
+		properties("schema:accessibilityFeature", accessibility.features)
+		properties("schema:accessibilityHazard", accessibility.hazards)
+		if let summary = filled(accessibility.summary) {
+			meta += "\n    <meta property=\"schema:accessibilitySummary\">\(XML.escapeText(summary))</meta>"
+		}
+		if let conforms = filled(accessibility.conformsTo) {
+			meta += "\n    <meta property=\"dcterms:conformsTo\" id=\"conformance\">\(XML.escapeText(conforms))</meta>"
+			if let certified = filled(accessibility.certifiedBy) {
+				meta += "\n    <meta property=\"a11y:certifiedBy\" refines=\"#conformance\">\(XML.escapeText(certified))</meta>"
+			}
+		} else if let certified = filled(accessibility.certifiedBy) {
+			meta += "\n    <meta property=\"a11y:certifiedBy\">\(XML.escapeText(certified))</meta>"
+		}
+		return meta
+	}
+
 	private static func opf(metadata: EpubMetadata, chapters: [EpubChapter], cover: CoverImage?) -> String {
-		// Metadata
+		// Metadata. The unique identifier is first; everything after it is omitted
+		// when the caller didn't set it, so an unchanged book keeps today's OPF.
 		var meta = "    <dc:identifier id=\"pub-id\">\(XML.escapeText(metadata.identifier))</dc:identifier>\n"
-		if let subtitle = metadata.subtitle, !subtitle.isEmpty {
+		if let type = filled(metadata.identifierType) {
+			meta += "    <meta refines=\"#pub-id\" property=\"identifier-type\" scheme=\"onix:codelist5\">\(XML.escapeText(type))</meta>\n"
+		}
+		if let isbn = filled(metadata.isbn) {
+			meta += "    <dc:identifier id=\"isbn\">\(XML.escapeText(isbn))</dc:identifier>\n"
+			meta += "    <meta refines=\"#isbn\" property=\"identifier-type\" scheme=\"onix:codelist5\">15</meta>\n"
+		}
+		if let subtitle = filled(metadata.subtitle) {
 			meta += "    <dc:title id=\"title-main\">\(XML.escapeText(metadata.title))</dc:title>\n"
 			meta += "    <meta refines=\"#title-main\" property=\"title-type\">main</meta>\n"
 			meta += "    <dc:title id=\"title-sub\">\(XML.escapeText(subtitle))</dc:title>\n"
@@ -292,7 +337,24 @@ enum EpubPackageBuilder {
 			meta += "    <dc:creator id=\"\(id)\">\(XML.escapeText(author))</dc:creator>\n"
 			meta += "    <meta refines=\"#\(id)\" property=\"role\" scheme=\"marc:relators\">aut</meta>\n"
 		}
+		if let publisher = filled(metadata.publisher) {
+			meta += "    <dc:publisher>\(XML.escapeText(publisher))</dc:publisher>\n"
+		}
+		if let rights = filled(metadata.rights) {
+			meta += "    <dc:rights>\(XML.escapeText(rights))</dc:rights>\n"
+		}
+		if let summary = filled(metadata.description) {
+			meta += "    <dc:description>\(XML.escapeText(summary))</dc:description>\n"
+		}
 		meta += "    <meta property=\"dcterms:modified\">\(metadata.modifiedUTCString)</meta>"
+		if let series = filled(metadata.series) {
+			meta += "\n    <meta property=\"belongs-to-collection\" id=\"collection\">\(XML.escapeText(series))</meta>"
+			meta += "\n    <meta refines=\"#collection\" property=\"collection-type\">series</meta>"
+			if let position = filled(metadata.seriesPosition) {
+				meta += "\n    <meta refines=\"#collection\" property=\"group-position\">\(XML.escapeText(position))</meta>"
+			}
+		}
+		meta += accessibilityMetadata(metadata.accessibility)
 		if cover != nil {
 			meta += "\n    <meta name=\"cover\" content=\"cover-image\"/>"
 		}
@@ -322,9 +384,13 @@ enum EpubPackageBuilder {
 			spine += "    <itemref idref=\"\(chapter.id)\"/>\n"
 		}
 
+		// schema: and dcterms: are reserved prefixes. a11y: is not, so it is
+		// declared only when a property from that vocabulary is written.
+		let prefix = metadata.accessibility.declaresA11yPrefix
+			? " prefix=\"a11y: http://www.idpf.org/epub/vocab/package/a11y/#\"" : ""
 		return """
 		<?xml version="1.0" encoding="UTF-8"?>
-		<package xmlns="http://www.idpf.org/2007/opf" version="3.0" xml:lang="\(XML.escapeAttribute(metadata.language))" unique-identifier="pub-id">
+		<package xmlns="http://www.idpf.org/2007/opf" version="3.0" xml:lang="\(XML.escapeAttribute(metadata.language))" unique-identifier="pub-id"\(prefix)>
 		  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
 		\(meta)
 		  </metadata>

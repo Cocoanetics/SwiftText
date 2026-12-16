@@ -137,8 +137,8 @@ struct Render: AsyncParsableCommand {
 	var title: String?
 
 	@Flag(name: .long, help: """
-		For HTML and PDF output, start with a title page built from --title, --subtitle and --author (like the EPUB title page). \
-		An opening H1 with the same text as the title is then left out of the body.
+		For HTML and PDF output, start with a title page built from --title, --subtitle, --series and --author \
+		(like the EPUB title page). An opening H1 with the same text as the title is then left out of the body.
 		""")
 	var titlePage: Bool = false
 
@@ -151,8 +151,51 @@ struct Render: AsyncParsableCommand {
 	@Option(name: .long, help: "Document author for HTML, PDF, DOCX, and EPUB output. Repeat for multiple authors.")
 	var author: [String] = []
 
-	@Option(name: .long, help: "BCP-47 language tag: dc:language for EPUB, <html lang> and the --toc heading for HTML/PDF, and the quote style for --smart (en “…”, de „…“, fr «…»). Default: en.")
+	@Option(name: .long, help: ArgumentHelp("BCP-47 language tag: dc:language for EPUB, the PDF catalog /Lang, <html lang> and the --toc heading for HTML/PDF, "
+	                        + "and the quote style for --smart (en “…”, de „…“, fr «…»). Default: en."))
 	var language: String = "en"
+
+	@Option(name: .long, help: "Stable EPUB identifier (dc:identifier). A later build with the same value is an update of this book. Default: a fresh urn:uuid:.")
+	var identifier: String?
+
+	@Option(name: .long, help: "ISBN-13, a second EPUB identifier (ONIX identifier-type 15). Example: 978-3-16-148410-0.")
+	var isbn: String?
+
+	@Option(name: .long, help: "Publisher (dc:publisher) for EPUB.")
+	var publisher: String?
+
+	@Option(name: .long, help: "Rights statement (dc:rights) for EPUB.")
+	var rights: String?
+
+	@Option(name: .customLong("description"), help: "Publication description (dc:description) for EPUB.")
+	var publicationDescription: String?
+
+	@Option(name: .long, help: "Series name. EPUB package metadata, and the title page (EPUB, or HTML/PDF with --title-page) between the subtitle and the author.")
+	var series: String?
+
+	@Option(name: .long, help: "Position of this book in --series (EPUB group-position), such as 1. Ignored without --series.")
+	var seriesIndex: String?
+
+	@Option(name: .long, help: "EPUB schema:accessMode. Repeat for each value, such as textual.")
+	var accessMode: [String] = []
+
+	@Option(name: .long, help: "EPUB schema:accessModeSufficient. Repeat for each value, such as textual.")
+	var accessModeSufficient: [String] = []
+
+	@Option(name: .long, help: "EPUB schema:accessibilityFeature. Repeat for each value, such as tableOfContents.")
+	var accessibilityFeature: [String] = []
+
+	@Option(name: .long, help: "EPUB schema:accessibilityHazard. Repeat for each value, such as none.")
+	var accessibilityHazard: [String] = []
+
+	@Option(name: .long, help: "EPUB schema:accessibilitySummary.")
+	var accessibilitySummary: String?
+
+	@Option(name: .long, help: "EPUB conformance claim (dcterms:conformsTo). Example: EPUB Accessibility 1.1 - WCAG 2.1 Level AA.")
+	var conformsTo: String?
+
+	@Option(name: .long, help: "Who certifies --conforms-to (a11y:certifiedBy) for EPUB.")
+	var certifiedBy: String?
 
 	@Option(name: .long, help: "The heading level (h1–h6) that starts each chapter file in EPUB output and is listed first in the HTML/PDF --toc. Default: h1.")
 	var chapterLevel: HeadingBreakLevel = .h1
@@ -203,6 +246,7 @@ struct Render: AsyncParsableCommand {
 		if titlePage || toc, chosenFormat == .docx || chosenFormat == .pages {
 			FileHandle.standardError.write(Data("warning: --title-page and --toc have no effect for \(extensionForFormat(chosenFormat)) output (HTML and PDF only).\n".utf8))
 		}
+		warnAboutUnusedPublicationOptions(format: chosenFormat)
 		if chosenFormat == .html || chosenFormat == .pdf || chosenFormat == .epub {
 			guard (0...5).contains(tocDepth) else {
 				throw ValidationError("--toc-depth must be between 0 and 5, got \(tocDepth).")
@@ -276,7 +320,7 @@ struct Render: AsyncParsableCommand {
 	func printHTML(_ markdown: String, userCSS: String?, title: String, pageNumbers: FrontMatter.PageNumbers) -> String {
 		var frontMatter = FrontMatter()
 		if titlePage {
-			frontMatter.titlePage = FrontMatter.TitlePage(title: title, subtitle: subtitle, authors: author)
+			frontMatter.titlePage = FrontMatter.TitlePage(title: title, subtitle: subtitle, series: series, authors: author)
 		}
 		if toc {
 			frontMatter.contents = FrontMatter.Contents(chapterLevel: chapterLevel.numericLevel, depth: tocDepth,
@@ -302,15 +346,66 @@ struct Render: AsyncParsableCommand {
 			coverFilename = coverURL.lastPathComponent
 		}
 
-		let metadata = EpubMetadata(
+		let metadata = epubMetadata(title: title, coverData: coverData, coverFilename: coverFilename)
+		let options = EpubOptions(chapterLevel: chapterLevel.numericLevel, tocDepth: tocDepth, userCSS: userCSS, linkCitations: linkCitations)
+		try MarkdownToEpub.convert(FrontMatterHTML.placeContentsMarker(in: markdown, keepFirst: false).markdown, to: outputURL, metadata: metadata, options: options)
+	}
+
+	/// Package metadata for an EPUB, including only the publication fields that were set.
+	private func epubMetadata(title: String, coverData: Data?, coverFilename: String?) -> EpubMetadata {
+		var metadata = EpubMetadata(
 			title: title,
 			subtitle: subtitle,
 			authors: author,
 			language: language,
+			identifier: filled(identifier),
 			coverImage: coverData,
 			coverImageFilename: coverFilename)
-		let options = EpubOptions(chapterLevel: chapterLevel.numericLevel, tocDepth: tocDepth, userCSS: userCSS, linkCitations: linkCitations)
-		try MarkdownToEpub.convert(FrontMatterHTML.placeContentsMarker(in: markdown, keepFirst: false).markdown, to: outputURL, metadata: metadata, options: options)
+		if filled(identifier) != nil { metadata.identifierType = "01" }
+		metadata.isbn = isbn
+		metadata.publisher = publisher
+		metadata.rights = rights
+		metadata.description = publicationDescription
+		metadata.series = series
+		metadata.seriesPosition = filled(series) == nil ? nil : seriesIndex
+		metadata.accessibility = EpubMetadata.Accessibility(
+			accessModes: accessMode,
+			accessModesSufficient: accessModeSufficient,
+			features: accessibilityFeature,
+			hazards: accessibilityHazard,
+			summary: accessibilitySummary,
+			conformsTo: conformsTo,
+			certifiedBy: certifiedBy)
+		return metadata
+	}
+
+	/// EPUB-only options, and a series line a format won't show, are reported the way other ignored flags are.
+	private func warnAboutUnusedPublicationOptions(format: RenderOutputFormat) {
+		let epubOnly = filled(identifier) != nil || filled(isbn) != nil || filled(publisher) != nil
+			|| filled(rights) != nil || filled(publicationDescription) != nil
+			|| filled(accessibilitySummary) != nil || filled(conformsTo) != nil || filled(certifiedBy) != nil
+			|| !accessMode.isEmpty || !accessModeSufficient.isEmpty
+			|| !accessibilityFeature.isEmpty || !accessibilityHazard.isEmpty
+		if epubOnly && format != .epub {
+			let name = extensionForFormat(format)
+			let message = "warning: --identifier, --isbn, --publisher, --rights, --description and the accessibility options "
+				+ "have no effect for \(name) output (EPUB only).\n"
+			FileHandle.standardError.write(Data(message.utf8))
+		}
+		if filled(seriesIndex) != nil && filled(series) == nil {
+			FileHandle.standardError.write(Data("warning: --series-index has no effect without --series.\n".utf8))
+		}
+		let showsSeries = format == .epub || (titlePage && (format == .html || format == .pdf))
+		if filled(series) != nil && !showsSeries {
+			let name = extensionForFormat(format)
+			FileHandle.standardError.write(Data("warning: --series has no effect for \(name) output (EPUB, or HTML and PDF with --title-page).\n".utf8))
+		}
+	}
+
+	/// A non-blank option, with surrounding whitespace removed.
+	private func filled(_ value: String?) -> String? {
+		guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+		return trimmed
 	}
 
 	/// The first top-level heading's plain text, used as the default document title.
@@ -489,7 +584,7 @@ struct Render: AsyncParsableCommand {
 		                                    mirrored: mirroredHeads, numberFromChapter: numberFromChapter,
 		                                    headings: preparation.headings, titleSection: titleSection,
 		                                    outline: PDFOutlineBuilder.entries(for: headings, in: exported.data), blankPages: exported.blankPages)
-			.settingPDFMetadata(title: title, authors: authors)
+			.settingPDFMetadata(title: title, authors: authors, language: language)
 		return (data, exported.anchorPages, 0)
 	}
 	#endif
@@ -520,7 +615,7 @@ struct Render: AsyncParsableCommand {
 			? SwiftPageFurniture.bookCSS(mirrored: mirroredHeads, numbers: pageNumbers, heads: runningHeads)
 			: SwiftPageFurniture.css(pageNumbers: pageNumbers, title: runningHeads ? title : nil, hasTitlePage: titlePage)
 		let rendered = try await HTMLRenderer.renderPDFWithAnchors(html: html, css: furniture.map { [$0] } ?? [], fonts: fonts, baseURL: baseURL,
-		                                                           options: options, title: title, authors: authors)
+		                                                           options: options, title: title, authors: authors, language: language)
 		return (rendered.data, rendered.anchorPages, rendered.pageCount)
 	}
 
@@ -535,7 +630,7 @@ struct Render: AsyncParsableCommand {
 private extension Data {
 	/// Applies metadata after WebKit's print pipeline has produced the PDF while
 	/// preserving its existing producer and date attributes.
-	func settingPDFMetadata(title: String, authors: [String]) -> Data {
+	func settingPDFMetadata(title: String, authors: [String], language: String) -> Data {
 		guard let document = PDFDocument(data: self) else { return self }
 		var attributes = document.documentAttributes ?? [:]
 		attributes[PDFDocumentAttribute.titleAttribute] = title
@@ -543,7 +638,8 @@ private extension Data {
 			attributes[PDFDocumentAttribute.authorAttribute] = authors.joined(separator: "; ")
 		}
 		document.documentAttributes = attributes
-		return document.dataRepresentation() ?? self
+		let rewritten = document.dataRepresentation() ?? self
+		return PDFCatalogLanguage.settingLanguage(language, in: rewritten)
 	}
 }
 #endif

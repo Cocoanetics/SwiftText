@@ -23,12 +23,13 @@ output is the input's name with `.html`. HTML input isn't accepted; use `pdf`.
 - `--title`, `--author` (repeatable) set the metadata; the title defaults to the
   first top-level heading.
 - `--title-page` (HTML, PDF) starts with a title page from `--title`,
-  `--subtitle` and `--author`. `--toc` adds a contents page, or puts it at a
-  `<!-- toc -->` line.
+  `--subtitle`, `--series` and `--author`. `--toc` adds a contents page, or puts
+  it at a `<!-- toc -->` line.
 - `--paper a4|letter` and `--landscape` set the page.
 - `--page-break-before h2` starts every `##` section on a new page (PDF, HTML, Pages).
 - `--smart` turns straight quotes, `--`, `---` and `...` into typographic
-  punctuation; `--language de` picks German quotes („…“).
+  punctuation; `--language de` picks German quotes („…“). `--language` is also
+  the PDF catalog `/Lang` and the EPUB `dc:language`.
 - `--footnotes section|end|page` places footnotes per block, at the end, or at
   the foot of each PDF page.
 - `--footnote-labels source` labels a footnote with the number in its id, so
@@ -50,6 +51,14 @@ output is the input's name with `.html`. HTML input isn't accepted; use `pdf`.
 - EPUB: `--cover cover.jpg` (at least 1400 px wide for Apple Books),
   `--chapter-level` splits chapters into files, `--toc-depth` nests headings
   under each chapter in the table of contents.
+- EPUB publication: `--identifier` (a stable id, so a rebuild is an update of
+  the same book), `--isbn`, `--publisher`, `--rights`, `--description`,
+  `--series` and `--series-index`. `--series` is also the title-page line
+  between the subtitle and the author.
+- Accessibility metadata is only what you pass: `--access-mode`,
+  `--access-mode-sufficient`, `--accessibility-feature`, `--accessibility-hazard`
+  (each repeatable), `--accessibility-summary`, `--conforms-to` and
+  `--certified-by`.
 
 ### Pages output
 

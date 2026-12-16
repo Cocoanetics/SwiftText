@@ -92,6 +92,14 @@ struct EpubTests {
 		#expect(opf.contains("<dc:identifier id=\"pub-id\">urn:uuid:00000000-0000-0000-0000-000000000000</dc:identifier>"))
 		#expect(opf.contains("<meta property=\"dcterms:modified\">2023-11-14T22:13:20Z</meta>"))
 		#expect(opf.contains("unique-identifier=\"pub-id\""))
+		// Unset publication fields stay out of the package, including the a11y prefix.
+		#expect(!opf.contains("identifier-type"))
+		#expect(!opf.contains("dc:publisher"))
+		#expect(!opf.contains("dc:rights"))
+		#expect(!opf.contains("dc:description"))
+		#expect(!opf.contains("belongs-to-collection"))
+		#expect(!opf.contains("schema:"))
+		#expect(!opf.contains("prefix="))
 	}
 
 	@Test("subtitle appears on the title page and as a refined second dc:title")
@@ -123,6 +131,113 @@ struct EpubTests {
 		expectWellFormedXML(opf, "content.opf with specials")
 		#expect(opf.contains("Tom &amp; Jerry &lt;3"))
 	}
+
+	@Test("publication metadata is written, and the series line sits between subtitle and author")
+	func publicationMetadata() {
+		var metadata = fixedMetadata(title: "Sample", authors: ["A. Writer"], language: "en-GB")
+		metadata.identifier = "urn:uuid:2b9c1d84-7a3e-4f65-b0d1-6c8e4a7f9e12"
+		metadata.identifierType = "01"
+		metadata.isbn = "978-3-16-148410-0"
+		metadata.publisher = "ELRIXEN Books"
+		metadata.rights = "© A & B <2026>"
+		metadata.description = "A \"short\" description"
+		metadata.series = "Legal English for Lawyers"
+		metadata.seriesPosition = "1"
+		metadata.accessibility = EpubMetadata.Accessibility(
+			accessModes: ["textual"],
+			accessModesSufficient: ["textual"],
+			features: ["alternativeText", "readingOrder", "structuralNavigation", "tableOfContents"],
+			hazards: ["none"],
+			summary: "Text only.",
+			conformsTo: "EPUB Accessibility 1.1 - WCAG 2.1 Level AA",
+			certifiedBy: "ELRIXEN Books")
+		let files = MarkdownToEpub.makeFiles("# Chapter One\n\nText.", metadata: metadata, options: EpubOptions())
+		let opf = string(file(files, "OEBPS/content.opf"))
+		expectWellFormedXML(opf, "content.opf")
+		#expect(opf.contains("prefix=\"a11y: http://www.idpf.org/epub/vocab/package/a11y/#\""))
+		#expect(opf.contains("<dc:identifier id=\"pub-id\">urn:uuid:2b9c1d84-7a3e-4f65-b0d1-6c8e4a7f9e12</dc:identifier>"))
+		#expect(opf.contains("refines=\"#pub-id\" property=\"identifier-type\" scheme=\"onix:codelist5\">01</meta>"))
+		#expect(opf.contains("<dc:identifier id=\"isbn\">978-3-16-148410-0</dc:identifier>"))
+		#expect(opf.contains("refines=\"#isbn\" property=\"identifier-type\" scheme=\"onix:codelist5\">15</meta>"))
+		#expect(opf.contains("<dc:publisher>ELRIXEN Books</dc:publisher>"))
+		#expect(opf.contains("<dc:rights>© A &amp; B &lt;2026&gt;</dc:rights>"))
+		#expect(opf.contains("<dc:description>A \"short\" description</dc:description>"))
+		#expect(opf.contains("<meta property=\"belongs-to-collection\" id=\"collection\">Legal English for Lawyers</meta>"))
+		#expect(opf.contains("refines=\"#collection\" property=\"collection-type\">series</meta>"))
+		#expect(opf.contains("refines=\"#collection\" property=\"group-position\">1</meta>"))
+		#expect(opf.contains("<meta property=\"schema:accessMode\">textual</meta>"))
+		#expect(opf.contains("<meta property=\"schema:accessModeSufficient\">textual</meta>"))
+		#expect(opf.contains("<meta property=\"schema:accessibilityFeature\">tableOfContents</meta>"))
+		#expect(opf.contains("<meta property=\"schema:accessibilityHazard\">none</meta>"))
+		#expect(opf.contains("<meta property=\"schema:accessibilitySummary\">Text only.</meta>"))
+		#expect(opf.contains("<meta property=\"dcterms:conformsTo\" id=\"conformance\">EPUB Accessibility 1.1 - WCAG 2.1 Level AA</meta>"))
+		#expect(opf.contains("<meta property=\"a11y:certifiedBy\" refines=\"#conformance\">ELRIXEN Books</meta>"))
+		let ncx = string(file(files, "OEBPS/toc.ncx"))
+		#expect(ncx.contains("name=\"dtb:uid\" content=\"urn:uuid:2b9c1d84-7a3e-4f65-b0d1-6c8e4a7f9e12\""))
+
+		let page = string(file(files, "OEBPS/text/titlepage.xhtml"))
+		expectWellFormedXML(page, "titlepage")
+		let title = page.range(of: "<h1 class=\"title\">")
+		let series = page.range(of: "<p class=\"series\">Legal English for Lawyers</p>")
+		let author = page.range(of: "<p class=\"author\">A. Writer</p>")
+		#expect(title != nil && series != nil && author != nil)
+		if let title, let series, let author {
+			#expect(title.lowerBound < series.lowerBound && series.lowerBound < author.lowerBound)
+		}
+		#expect(!page.contains("LEGAL ENGLISH"))
+		#expect(string(file(files, "OEBPS/styles/stylesheet.css")).contains("p.series"))
+	}
+
+	@Test("series without a position, and a certifier without a conformance claim, stay well-formed")
+	func partialPublicationMetadata() {
+		var seriesOnly = fixedMetadata(title: "Sample")
+		seriesOnly.series = "Legal English for Lawyers"
+		seriesOnly.publisher = "   "
+		let seriesOPF = string(file(MarkdownToEpub.makeFiles("# One\n\nx", metadata: seriesOnly, options: EpubOptions()), "OEBPS/content.opf"))
+		expectWellFormedXML(seriesOPF, "series only")
+		#expect(seriesOPF.contains("belongs-to-collection"))
+		#expect(seriesOPF.contains("collection-type\">series</meta>"))
+		#expect(!seriesOPF.contains("group-position"))
+		#expect(!seriesOPF.contains("dc:publisher"))
+		#expect(!seriesOPF.contains("prefix="))
+
+		var certified = fixedMetadata(title: "Sample")
+		certified.accessibility = EpubMetadata.Accessibility(certifiedBy: "Fixture Press")
+		let certifiedOPF = string(file(MarkdownToEpub.makeFiles("# One\n\nx", metadata: certified, options: EpubOptions()), "OEBPS/content.opf"))
+		expectWellFormedXML(certifiedOPF, "certified only")
+		#expect(certifiedOPF.contains("<meta property=\"a11y:certifiedBy\">Fixture Press</meta>"))
+		#expect(!certifiedOPF.contains("refines=\"#conformance\""))
+		#expect(!certifiedOPF.contains("dcterms:conformsTo"))
+		#expect(certifiedOPF.contains("prefix=\"a11y: http://www.idpf.org/epub/vocab/package/a11y/#\""))
+	}
+
+	#if os(macOS) || os(Linux) || os(Windows)
+	@Test("epubcheck accepts the publication metadata", .enabled(if: epubcheckAvailable))
+	func epubcheckPublication() throws {
+		var metadata = fixedMetadata(title: "Sample", authors: ["A. Writer"], language: "en-GB")
+		metadata.identifierType = "01"
+		metadata.isbn = "978-3-16-148410-0"
+		metadata.publisher = "ELRIXEN Books"
+		metadata.rights = "Copyright 2026 A. Writer"
+		metadata.description = "A sample book."
+		metadata.series = "Legal English for Lawyers"
+		metadata.seriesPosition = "1"
+		metadata.accessibility = EpubMetadata.Accessibility(
+			accessModes: ["textual"],
+			accessModesSufficient: ["textual"],
+			features: ["alternativeText", "readingOrder", "structuralNavigation", "tableOfContents"],
+			hazards: ["none"],
+			summary: "All content is text.",
+			conformsTo: "EPUB Accessibility 1.1 - WCAG 2.1 Level AA",
+			certifiedBy: "ELRIXEN Books")
+		let data = try MarkdownToEpub.makeData("# Chapter One\n\nText.", metadata: metadata, options: EpubOptions())
+		let url = FileManager.default.temporaryDirectory.appendingPathComponent("swifttext-publication-\(UUID().uuidString).epub")
+		try data.write(to: url)
+		defer { try? FileManager.default.removeItem(at: url) }
+		let output = try runEpubcheck(url)
+		#expect(output.status == 0, "epubcheck failed:\n\(output.text)")
+	}
+	#endif
 
 	// MARK: - Citations
 
