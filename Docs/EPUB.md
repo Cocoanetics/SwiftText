@@ -132,10 +132,20 @@ OEBPS/nav.xhtml              (EPUB 3 nav: toc + landmarks)
 OEBPS/toc.ncx                (EPUB 2 NCX, for older reading systems)
 OEBPS/styles/stylesheet.css  (bundled reading style + any --css appended)
 OEBPS/images/cover.<ext>     (when a cover is given)
+OEBPS/images/<name>.<ext>    (each local image the chapters show, once)
 OEBPS/text/cover.xhtml       (aspect-fit SVG cover page)
 OEBPS/text/titlepage.xhtml   (generated from the metadata)
 OEBPS/text/chNNN.xhtml       (one XHTML content document per chapter)
 ```
+
+Images in the body (`![alt](assets/photo.png)`) are resolved relative to the
+Markdown file — `EpubOptions.baseURL` in the library — as for the PDF. Each
+local SVG, PNG, JPEG, GIF or WebP is copied into `OEBPS/images/` once, listed in
+the manifest with its media type, and the chapter's `src` points at the copy.
+A file counts as SVG only when its root element is `<svg>`. Remote and `data:`
+sources, and files that can't be read or aren't one of those formats, are left
+as written. Without a base directory (`--stdin`, or `baseURL: nil`) nothing is
+read from disk, so leave it unset when converting Markdown you don't trust.
 
 Chapter bodies are rendered through the Markdown renderer's XHTML mode
 (`SwiftMarkdownHTMLRenderer` with `.xhtml`), so void elements are self-closed
@@ -143,8 +153,7 @@ and the documents parse as well-formed XML rather than lenient HTML5.
 
 ## Not yet
 
-Nested (multi-level) tables of contents, per-chapter footnote sections,
-embedding of inline body images referenced by relative path, and custom
-`@font-face` embedding. The first pass targets long-form prose (novels,
+Nested (multi-level) tables of contents, per-chapter footnote sections, and
+custom `@font-face` embedding. The first pass targets long-form prose (novels,
 manuscripts), which is what the container, chaptering, cover, and metadata
 above cover.

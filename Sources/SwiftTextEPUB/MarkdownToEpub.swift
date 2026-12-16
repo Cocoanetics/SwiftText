@@ -26,12 +26,19 @@ public struct EpubOptions: Sendable {
 	/// `id="citation-n"` and every other `[n]` links to it — across chapter files
 	/// when the source list is in another one.
 	public var linkCitations: Bool
+	/// The directory relative image paths resolve against — usually the
+	/// Markdown file's. Every local SVG/PNG/JPEG/GIF/WebP the chapters show
+	/// (relative, absolute or `file:`) is copied into the package. Setting it
+	/// lets the Markdown read local files, so leave it `nil` for untrusted
+	/// input: then nothing is read from disk and image sources stay as written.
+	public var baseURL: URL?
 
-	public init(chapterLevel: Int = 1, tocDepth: Int = 0, userCSS: String? = nil, linkCitations: Bool = false) {
+	public init(chapterLevel: Int = 1, tocDepth: Int = 0, userCSS: String? = nil, linkCitations: Bool = false, baseURL: URL? = nil) {
 		self.chapterLevel = chapterLevel
 		self.tocDepth = tocDepth
 		self.userCSS = userCSS
 		self.linkCitations = linkCitations
+		self.baseURL = baseURL
 	}
 }
 
@@ -89,6 +96,10 @@ public enum MarkdownToEpub {
 		}
 
 		let cover = metadata.coverImage.flatMap { CoverImage(data: $0, originalFilename: metadata.coverImageFilename) }
-		return EpubPackageBuilder.build(metadata: metadata, chapters: chapters, cover: cover, userCSS: options.userCSS)
+		var collector = EpubImageCollector(baseURL: options.baseURL, reservedPaths: cover.map { [$0.path] } ?? [])
+		for index in chapters.indices {
+			chapters[index].bodyXHTML = collector.rewrite(chapters[index].bodyXHTML)
+		}
+		return EpubPackageBuilder.build(metadata: metadata, chapters: chapters, cover: cover, images: collector.images, userCSS: options.userCSS)
 	}
 }

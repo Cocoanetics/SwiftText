@@ -19,7 +19,7 @@ struct EpubChapter {
 	/// The heading text shown in the table of contents.
 	let title: String
 	/// The rendered XHTML body fragment (already escaped, void elements closed).
-	let bodyXHTML: String
+	var bodyXHTML: String
 	/// Front matter is emitted in the spine but kept out of the reading-order
 	/// table of contents (it has no chapter heading of its own).
 	let isFrontmatter: Bool
