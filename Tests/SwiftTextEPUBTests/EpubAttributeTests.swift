@@ -20,7 +20,7 @@ struct EpubAttributeTests {
 		#expect(ncx.contains("<content src=\"text/\(firstID).xhtml\"/>"))
 		#expect(!ncx.contains("Hidden"))
 		let first = string(file(files, "OEBPS/text/\(firstID).xhtml"))
-		#expect(first.contains(#"<section epub:type="chapter" class="prelim unlisted">"#))
+		#expect(first.contains(#"<section epub:type="chapter" role="doc-chapter" class="prelim unlisted">"#))
 		#expect(first.contains("Thank you."))
 		if frontmatter {
 			#expect(!toc.contains("text/ch001.xhtml"))
@@ -81,7 +81,7 @@ struct EpubAttributeTests {
 		let files = MarkdownToEpub.makeFiles(source, metadata: fixedMetadata(), options: EpubOptions(chapterLevel: 2, tocDepth: 1))
 		let first = string(file(files, "OEBPS/text/ch001.xhtml"))
 		#expect(first.contains("<title>First</title>"))
-		#expect(first.contains(#"<section epub:type="chapter" class="first">"#))
+		#expect(first.contains(#"<section epub:type="chapter" role="doc-chapter" class="first">"#))
 		#expect(first.contains("A footnote."))
 		let second = string(file(files, "OEBPS/text/ch002.xhtml"))
 		#expect(second.contains("<title>Second</title>"))
@@ -113,7 +113,7 @@ struct EpubAttributeTests {
 		let chapter = string(file(files, "OEBPS/text/ch001.xhtml"))
 		#expect(chapter.contains("<title>Logo</title>"))
 		#expect(chapter.contains(#"<h1 id="logo"><img src="logo.png" alt="Logo" class="logo" width="100" /></h1>"#))
-		#expect(chapter.contains(#"<section epub:type="chapter">"#))
+		#expect(chapter.contains(#"<section epub:type="chapter" role="doc-chapter">"#))
 		#expect(string(file(files, "OEBPS/nav.xhtml")).contains(">Logo</a>"))
 	}
 
@@ -142,7 +142,7 @@ struct EpubAttributeTests {
 		let files = MarkdownToEpub.makeFiles(source, metadata: fixedMetadata(), options: EpubOptions(tocDepth: 1))
 		let copyright = string(file(files, "OEBPS/text/ch001.xhtml"))
 		#expect(copyright.contains(#"<title>Copyright</title>"#))
-		#expect(copyright.contains(#"<section epub:type="chapter" class="prelim copyright">"#))
+		#expect(copyright.contains(#"<section epub:type="copyright-page" class="prelim copyright">"#))
 		#expect(copyright.contains(#"<h1 id="copyright" class="prelim copyright">Copyright</h1>"#))
 		let thanks = string(file(files, "OEBPS/text/ch002.xhtml"))
 		#expect(thanks.contains(#"<h1 id="thanks" class="unlisted">Thanks</h1>"#))
