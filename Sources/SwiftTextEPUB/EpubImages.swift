@@ -1,0 +1,168 @@
+//  EpubImages.swift
+//  SwiftTextEPUB
+//
+//  Packages the local images a chapter body references. Every `<img src>` that
+//  resolves to a readable SVG/PNG/JPEG/GIF/WebP file is copied into
+//  `OEBPS/images/` once, listed in the manifest with its media type, and the
+//  chapter's `src` is rewritten to point at the copy. Remote, `data:` and
+//  unreadable sources are left as they are.
+
+import Foundation
+
+/// An EPUB core media type and the file extension that goes with it.
+enum EpubImageFormat {
+
+	/// The format read from the leading bytes, or `nil` when they match none.
+	static func sniff(_ bytes: [UInt8]) -> (mediaType: String, ext: String)? {
+		if bytes.count >= 3, bytes[0] == 0xFF, bytes[1] == 0xD8, bytes[2] == 0xFF {
+			return ("image/jpeg", "jpg")
+		}
+		if bytes.count >= 8, bytes[0] == 0x89, bytes[1] == 0x50, bytes[2] == 0x4E, bytes[3] == 0x47 {
+			return ("image/png", "png")
+		}
+		if bytes.count >= 6, bytes[0] == 0x47, bytes[1] == 0x49, bytes[2] == 0x46 { // "GIF"
+			return ("image/gif", "gif")
+		}
+		if bytes.count >= 12, bytes[0] == 0x52, bytes[1] == 0x49, bytes[2] == 0x46, bytes[3] == 0x46, // RIFF
+		   bytes[8] == 0x57, bytes[9] == 0x45, bytes[10] == 0x42, bytes[11] == 0x50 {                  // WEBP
+			return ("image/webp", "webp")
+		}
+		// SVG is text; look for a leading '<' after any BOM/whitespace.
+		if let first = bytes.first(where: { $0 != 0x20 && $0 != 0x09 && $0 != 0x0A && $0 != 0x0D && $0 != 0xEF && $0 != 0xBB && $0 != 0xBF }),
+		   first == 0x3C {
+			return ("image/svg+xml", "svg")
+		}
+		return nil
+	}
+
+	/// The format a filename's extension names, or `nil` for anything else.
+	static func fromExtension(of filename: String?) -> (mediaType: String, ext: String)? {
+		switch (filename as NSString?)?.pathExtension.lowercased() {
+		case "jpg", "jpeg": return ("image/jpeg", "jpg")
+		case "png": return ("image/png", "png")
+		case "gif": return ("image/gif", "gif")
+		case "webp": return ("image/webp", "webp")
+		case "svg": return ("image/svg+xml", "svg")
+		default: return nil
+		}
+	}
+}
+
+/// A body image copied into the package.
+struct EpubImage {
+	/// Manifest item id, e.g. `img-1`.
+	let id: String
+	/// Path inside the content directory, e.g. `images/photo.png`.
+	let path: String
+	let mediaType: String
+	let data: Data
+}
+
+/// Collects the images the chapters reference and rewrites their `src`.
+struct EpubImageCollector {
+	/// The directory relative sources resolve against — the Markdown file's.
+	/// Without one only absolute paths and `file:` URLs are packaged.
+	let baseURL: URL?
+	/// In-package paths already taken (the cover), so no image overwrites them.
+	private var takenPaths: Set<String>
+	private(set) var images: [EpubImage] = []
+	/// The in-package path of each source file already copied.
+	private var pathsByFile: [String: String] = [:]
+
+	init(baseURL: URL?, reservedPaths: Set<String> = []) {
+		self.baseURL = baseURL
+		self.takenPaths = Set(reservedPaths.map { $0.lowercased() })
+	}
+
+	/// `xhtml` with every packaged image's `src` pointing at its copy, relative
+	/// to a chapter in `text/`.
+	mutating func rewrite(_ xhtml: String) -> String {
+		var result = ""
+		var remainder = xhtml[...]
+		// Text and code are escaped by the renderer, so only real tags match.
+		while let tag = remainder.range(of: #"<img\s[^>]*>"#, options: .regularExpression) {
+			result += remainder[..<tag.lowerBound]
+			let tagText = remainder[tag]
+			if let value = tagText.range(of: #"(?<=\ssrc=")[^"]*"#, options: .regularExpression),
+			   let path = packagedPath(forSource: Self.unescape(String(tagText[value]))) {
+				result += tagText[..<value.lowerBound] + XML.escapeAttribute("../" + path) + tagText[value.upperBound...]
+			} else {
+				result += tagText
+			}
+			remainder = remainder[tag.upperBound...]
+		}
+		return result + remainder
+	}
+
+	/// The in-package path of the image at `source`, copying it on first use;
+	/// `nil` when it isn't a readable local image in a supported format.
+	private mutating func packagedPath(forSource source: String) -> String? {
+		guard let url = resolvedURL(source) else { return nil }
+		let key = url.standardizedFileURL.path
+		if let path = pathsByFile[key] { return path }
+		guard let data = try? Data(contentsOf: url), !data.isEmpty,
+		      let format = EpubImageFormat.sniff([UInt8](data.prefix(16))) ?? EpubImageFormat.fromExtension(of: url.lastPathComponent)
+		else { return nil }
+
+		let path = uniquePath(for: url, ext: format.ext)
+		takenPaths.insert(path.lowercased())
+		pathsByFile[key] = path
+		images.append(EpubImage(id: "img-\(images.count + 1)", path: path, mediaType: format.mediaType, data: data))
+		return path
+	}
+
+	/// A local file URL for `source`, or `nil` for remote and `data:` sources.
+	private func resolvedURL(_ source: String) -> URL? {
+		let source = source.trimmingCharacters(in: .whitespaces)
+		guard !source.isEmpty, !source.hasPrefix("#") else { return nil }
+		if let url = URL(string: source), let scheme = url.scheme?.lowercased(), scheme.count > 1 {
+			return scheme == "file" ? url : nil
+		}
+		// A Markdown path may be written raw (`my photo.png`) or percent-encoded
+		// (`my%20photo.png`); try it as written first.
+		var candidates = [source]
+		if let decoded = source.removingPercentEncoding, decoded != source { candidates.append(decoded) }
+		for candidate in candidates {
+			let url: URL
+			if candidate.hasPrefix("/") {
+				url = URL(fileURLWithPath: candidate)
+			} else if let baseURL {
+				url = baseURL.appendingPathComponent(candidate)
+			} else {
+				continue
+			}
+			if FileManager.default.fileExists(atPath: url.path) { return url }
+		}
+		return nil
+	}
+
+	/// `images/<name>.<ext>` with the name reduced to characters that need no
+	/// escaping in an href, numbered when another file already took it.
+	private func uniquePath(for url: URL, ext: String) -> String {
+		let stem = url.deletingPathExtension().lastPathComponent
+		var name = String(stem.unicodeScalars.map { scalar -> Character in
+			let isSafe = scalar.isASCII && (CharacterSet.alphanumerics.contains(scalar) || scalar == "-" || scalar == "_" || scalar == ".")
+			return isSafe ? Character(scalar) : "-"
+		})
+		if name.isEmpty || name.hasPrefix(".") { name = "image" + name }
+		// Keep the file's own extension (`.jpeg` stays `.jpeg`) unless it names another format.
+		let suffix = EpubImageFormat.fromExtension(of: url.lastPathComponent)?.ext == ext ? url.pathExtension.lowercased() : ext
+		var path = "images/\(name).\(suffix)"
+		var counter = 2
+		while takenPaths.contains(path.lowercased()) {
+			path = "images/\(name)-\(counter).\(suffix)"
+			counter += 1
+		}
+		return path
+	}
+
+	/// Reverses the renderer's attribute escaping.
+	private static func unescape(_ value: String) -> String {
+		value
+			.replacingOccurrences(of: "&quot;", with: "\"")
+			.replacingOccurrences(of: "&lt;", with: "<")
+			.replacingOccurrences(of: "&gt;", with: ">")
+			.replacingOccurrences(of: "&#39;", with: "'")
+			.replacingOccurrences(of: "&amp;", with: "&")
+	}
+}

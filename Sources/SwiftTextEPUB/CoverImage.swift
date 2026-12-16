@@ -41,31 +41,6 @@ struct CoverImage {
 
 	/// Maps magic bytes (then a filename extension) to an EPUB core media-type.
 	private static func format(bytes: [UInt8], filename: String?) -> (mediaType: String, ext: String) {
-		if bytes.count >= 3, bytes[0] == 0xFF, bytes[1] == 0xD8, bytes[2] == 0xFF {
-			return ("image/jpeg", "jpg")
-		}
-		if bytes.count >= 8, bytes[0] == 0x89, bytes[1] == 0x50, bytes[2] == 0x4E, bytes[3] == 0x47 {
-			return ("image/png", "png")
-		}
-		if bytes.count >= 6, bytes[0] == 0x47, bytes[1] == 0x49, bytes[2] == 0x46 { // "GIF"
-			return ("image/gif", "gif")
-		}
-		if bytes.count >= 12, bytes[0] == 0x52, bytes[1] == 0x49, bytes[2] == 0x46, bytes[3] == 0x46, // RIFF
-		   bytes[8] == 0x57, bytes[9] == 0x45, bytes[10] == 0x42, bytes[11] == 0x50 {                  // WEBP
-			return ("image/webp", "webp")
-		}
-		// SVG is text; look for a leading '<' after any BOM/whitespace.
-		if let first = bytes.first(where: { $0 != 0x20 && $0 != 0x09 && $0 != 0x0A && $0 != 0x0D && $0 != 0xEF && $0 != 0xBB && $0 != 0xBF }),
-		   first == 0x3C {
-			return ("image/svg+xml", "svg")
-		}
-
-		switch (filename as NSString?)?.pathExtension.lowercased() {
-		case "png": return ("image/png", "png")
-		case "gif": return ("image/gif", "gif")
-		case "webp": return ("image/webp", "webp")
-		case "svg": return ("image/svg+xml", "svg")
-		default: return ("image/jpeg", "jpg")
-		}
+		EpubImageFormat.sniff(bytes) ?? EpubImageFormat.fromExtension(of: filename) ?? ("image/jpeg", "jpg")
 	}
 }

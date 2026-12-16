@@ -347,7 +347,8 @@ struct Render: AsyncParsableCommand {
 		}
 
 		let metadata = epubMetadata(title: title, coverData: coverData, coverFilename: coverFilename)
-		let options = EpubOptions(chapterLevel: chapterLevel.numericLevel, tocDepth: tocDepth, userCSS: userCSS, linkCitations: linkCitations)
+		let options = EpubOptions(chapterLevel: chapterLevel.numericLevel, tocDepth: tocDepth, userCSS: userCSS, linkCitations: linkCitations,
+		                          baseURL: baseURL)
 		try MarkdownToEpub.convert(FrontMatterHTML.placeContentsMarker(in: markdown, keepFirst: false).markdown, to: outputURL, metadata: metadata, options: options)
 	}
 

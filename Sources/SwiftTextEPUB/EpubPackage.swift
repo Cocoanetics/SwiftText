@@ -3,8 +3,8 @@
 //
 //  Assembles every file in the EPUB: the OCF `container.xml`, the OPF package
 //  document (Dublin Core metadata + manifest + spine), the EPUB3 nav document
-//  and legacy NCX, the optional cover and generated title page, and one XHTML
-//  content document per chapter. Emits an ordered `[EpubFile]` for the archive
+//  and legacy NCX, the optional cover and generated title page, the body images,
+//  and one XHTML content document per chapter. Emits an ordered `[EpubFile]` for the archive
 //  writer, with `mimetype` first and stored.
 
 import Foundation
@@ -15,7 +15,7 @@ enum EpubPackageBuilder {
 	private static let contentDirectory = "OEBPS"
 
 	/// Builds the ordered file list for an EPUB from its parts.
-	static func build(metadata: EpubMetadata, chapters: [EpubChapter], cover: CoverImage?, userCSS: String?) -> [EpubFile] {
+	static func build(metadata: EpubMetadata, chapters: [EpubChapter], cover: CoverImage?, images: [EpubImage] = [], userCSS: String?) -> [EpubFile] {
 		var files: [EpubFile] = []
 
 		// 1. mimetype — MUST be first and stored, per the OCF spec.
@@ -37,20 +37,26 @@ enum EpubPackageBuilder {
 			files.append(text("\(contentDirectory)/text/cover.xhtml", coverXHTML(cover: cover, language: metadata.language)))
 		}
 
-		// 5. Generated title page.
+		// 5. Images the chapters show: bitmaps stored like the cover, SVG text deflated.
+		for image in images {
+			let compression: EpubCompression = image.mediaType == "image/svg+xml" ? .deflate : .stored
+			files.append(EpubFile(path: "\(contentDirectory)/\(image.path)", data: image.data, compression: compression))
+		}
+
+		// 6. Generated title page.
 		files.append(text("\(contentDirectory)/text/titlepage.xhtml", titlePageXHTML(metadata: metadata)))
 
-		// 6. Chapter content documents.
+		// 7. Chapter content documents.
 		for chapter in chapters {
 			files.append(text("\(contentDirectory)/text/\(chapter.id).xhtml", chapterXHTML(chapter: chapter, language: metadata.language)))
 		}
 
-		// 7. Navigation documents.
+		// 8. Navigation documents.
 		files.append(text("\(contentDirectory)/nav.xhtml", navXHTML(metadata: metadata, chapters: chapters, hasCover: cover != nil)))
 		files.append(text("\(contentDirectory)/toc.ncx", ncx(metadata: metadata, chapters: chapters)))
 
-		// 8. The package document last (its content depends on all the above).
-		files.append(text("\(contentDirectory)/content.opf", opf(metadata: metadata, chapters: chapters, cover: cover)))
+		// 9. The package document last (its content depends on all the above).
+		files.append(text("\(contentDirectory)/content.opf", opf(metadata: metadata, chapters: chapters, cover: cover, images: images)))
 
 		return files
 	}
@@ -312,7 +318,7 @@ enum EpubPackageBuilder {
 		return meta
 	}
 
-	private static func opf(metadata: EpubMetadata, chapters: [EpubChapter], cover: CoverImage?) -> String {
+	private static func opf(metadata: EpubMetadata, chapters: [EpubChapter], cover: CoverImage?, images: [EpubImage]) -> String {
 		// Metadata. The unique identifier is first; everything after it is omitted
 		// when the caller didn't set it, so an unchanged book keeps today's OPF.
 		var meta = "    <dc:identifier id=\"pub-id\">\(XML.escapeText(metadata.identifier))</dc:identifier>\n"
@@ -367,6 +373,9 @@ enum EpubPackageBuilder {
 			manifest += "    <item id=\"cover-image\" href=\"\(cover.path)\" media-type=\"\(cover.mediaType)\" properties=\"cover-image\"/>\n"
 			let svgProperty = (cover.width != nil && cover.height != nil) ? " properties=\"svg\"" : ""
 			manifest += "    <item id=\"cover\" href=\"text/cover.xhtml\" media-type=\"application/xhtml+xml\"\(svgProperty)/>\n"
+		}
+		for image in images {
+			manifest += "    <item id=\"\(image.id)\" href=\"\(image.path)\" media-type=\"\(image.mediaType)\"/>\n"
 		}
 		manifest += "    <item id=\"titlepage\" href=\"text/titlepage.xhtml\" media-type=\"application/xhtml+xml\"/>\n"
 		for chapter in chapters {
