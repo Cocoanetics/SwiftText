@@ -94,6 +94,22 @@ struct PublicationMetadataTests {
 		#expect(page.contains("<p class=\"series\">Legal English for Lawyers</p>"))
 		let ncx = try unzipped(output, "OEBPS/toc.ncx")
 		#expect(ncx.contains("content=\"\(identifier)\""))
+		#expect(opf.contains("<itemref idref=\"nav\"/>"))
+	}
+
+	@Test("--no-toc-page keeps the EPUB contents page out of the reading order", .enabled(if: unzipAvailable))
+	func epubNoTocPage() async throws {
+		#expect(try Render.parse([]).tocPage)
+		let directory = FileManager.default.temporaryDirectory.appendingPathComponent("swifttext-epub-\(UUID().uuidString)")
+		try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+		defer { try? FileManager.default.removeItem(at: directory) }
+		let input = directory.appendingPathComponent("t.md")
+		try "# One\n\nText.\n\n# Two\n\nText.\n".write(to: input, atomically: true, encoding: .utf8)
+		let output = directory.appendingPathComponent("t.epub")
+		try await Render.parse([input.path, "-o", output.path, "--title", "Sample", "--no-toc-page"]).run()
+		let opf = try unzipped(output, "OEBPS/content.opf")
+		#expect(opf.contains("properties=\"nav\""))
+		#expect(!opf.contains("<itemref idref=\"nav\""))
 	}
 	#endif
 }

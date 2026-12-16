@@ -237,7 +237,41 @@ struct EpubTests {
 		let output = try runEpubcheck(url)
 		#expect(output.status == 0, "epubcheck failed:\n\(output.text)")
 	}
+
+	@Test("epubcheck accepts a contents page kept out of the reading order", .enabled(if: epubcheckAvailable))
+	func epubcheckWithoutTocPage() throws {
+		let metadata = fixedMetadata(coverImage: Self.onePixelPNG, coverImageFilename: "cover.png")
+		let data = try MarkdownToEpub.makeData("# One\n\nText.\n\n# Two\n\nText.", metadata: metadata, options: EpubOptions(tocPage: false))
+		let url = FileManager.default.temporaryDirectory.appendingPathComponent("swifttext-no-toc-page-\(UUID().uuidString).epub")
+		try data.write(to: url)
+		defer { try? FileManager.default.removeItem(at: url) }
+		let output = try runEpubcheck(url)
+		#expect(output.status == 0, "epubcheck failed:\n\(output.text)")
+	}
 	#endif
+
+	// MARK: - Contents page
+
+	@Test("the contents page follows the title page in the spine by default")
+	func tocPageInSpine() {
+		let files = MarkdownToEpub.makeFiles("# A\n\nx\n\n# B\n\ny", metadata: fixedMetadata(), options: EpubOptions())
+		let opf = string(file(files, "OEBPS/content.opf"))
+		#expect(opf.contains("<itemref idref=\"titlepage\"/>\n    <itemref idref=\"nav\"/>\n    <itemref idref=\"ch001\"/>"))
+		#expect(string(file(files, "OEBPS/nav.xhtml")).contains("<a href=\"nav.xhtml#toc\" epub:type=\"toc\">"))
+	}
+
+	@Test("tocPage false keeps nav.xhtml as the nav document but out of the spine")
+	func tocPageOutOfSpine() {
+		let files = MarkdownToEpub.makeFiles("# A\n\nx\n\n# B\n\ny", metadata: fixedMetadata(), options: EpubOptions(tocPage: false))
+		let opf = string(file(files, "OEBPS/content.opf"))
+		#expect(opf.contains("<item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/>"))
+		#expect(!opf.contains("<itemref idref=\"nav\""))
+		#expect(opf.contains("<itemref idref=\"titlepage\"/>\n    <itemref idref=\"ch001\"/>"))
+		let nav = string(file(files, "OEBPS/nav.xhtml"))
+		#expect(nav.contains("text/ch001.xhtml") && nav.contains("text/ch002.xhtml"))
+		#expect(!nav.contains("epub:type=\"toc\">"))
+		expectWellFormedXML(nav, "nav.xhtml")
+	}
 
 	// MARK: - Citations
 

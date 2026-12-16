@@ -32,13 +32,20 @@ public struct EpubOptions: Sendable {
 	/// lets the Markdown read local files, so leave it `nil` for untrusted
 	/// input: then nothing is read from disk and image sources stay as written.
 	public var baseURL: URL?
+	/// Puts the contents page (`nav.xhtml`) in the reading order after the title
+	/// page. `false` keeps it in the package as the nav document — the source of
+	/// the reading system's own contents list — but out of the spine, so readers
+	/// page from the title page straight into the first chapter. Default: `true`.
+	public var tocPage: Bool
 
-	public init(chapterLevel: Int = 1, tocDepth: Int = 0, userCSS: String? = nil, linkCitations: Bool = false, baseURL: URL? = nil) {
+	public init(chapterLevel: Int = 1, tocDepth: Int = 0, userCSS: String? = nil, linkCitations: Bool = false, baseURL: URL? = nil,
+	            tocPage: Bool = true) {
 		self.chapterLevel = chapterLevel
 		self.tocDepth = tocDepth
 		self.userCSS = userCSS
 		self.linkCitations = linkCitations
 		self.baseURL = baseURL
+		self.tocPage = tocPage
 	}
 }
 
@@ -100,6 +107,7 @@ public enum MarkdownToEpub {
 		for index in chapters.indices {
 			chapters[index].bodyXHTML = collector.rewrite(chapters[index].bodyXHTML)
 		}
-		return EpubPackageBuilder.build(metadata: metadata, chapters: chapters, cover: cover, images: collector.images, userCSS: options.userCSS)
+		return EpubPackageBuilder.build(metadata: metadata, chapters: chapters, cover: cover, images: collector.images, userCSS: options.userCSS,
+		                                 tocPage: options.tocPage)
 	}
 }
