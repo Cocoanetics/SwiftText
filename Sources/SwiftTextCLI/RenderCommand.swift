@@ -399,6 +399,9 @@ struct Render: AsyncParsableCommand {
 				+ "have no effect for \(name) output (EPUB only).\n"
 			FileHandle.standardError.write(Data(message.utf8))
 		}
+		if !tocPage && format != .epub {
+			FileHandle.standardError.write(Data("warning: --no-toc-page has no effect for \(extensionForFormat(format)) output (EPUB only; use --toc for HTML and PDF).\n".utf8))
+		}
 		if filled(seriesIndex) != nil && filled(series) == nil {
 			FileHandle.standardError.write(Data("warning: --series-index has no effect without --series.\n".utf8))
 		}

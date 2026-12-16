@@ -33,6 +33,12 @@ swifttext render manuscript.md -o book.epub \
   only). With `--chapter-level h2 --toc-depth 1`, every `###` becomes a nested
   entry in `nav.xhtml` and `toc.ncx` linking to the heading's id in its chapter
   file. Headings already folded into a chapter's label aren't repeated.
+- **`--no-toc-page`** — leave the contents page out of the reading order
+  (`EpubOptions.tocPage = false` in the library). `nav.xhtml` stays in the
+  manifest as the nav document, so the reading system's own contents list is
+  unchanged, but the spine runs from the title page straight into the first
+  chapter, and the `toc` landmark (which would point at a page outside the
+  spine) is left out. By default the contents page follows the title page.
 - **`--cover <image>`** — JPEG/PNG/GIF/WebP/SVG. Embedded as the OPF
   `cover-image`, wrapped in an aspect-fit SVG so it fills the screen. Apple
   Books wants a cover at least 1400px wide.
