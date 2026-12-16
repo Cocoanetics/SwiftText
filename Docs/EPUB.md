@@ -38,7 +38,25 @@ swifttext render manuscript.md -o book.epub \
   Books wants a cover at least 1400px wide.
 - **`--title` / `--author` (repeatable) / `--language`** — Dublin Core
   metadata. The title defaults to the document's first heading, then the input
-  filename.
+  filename. `--language` is also the PDF catalog `/Lang`.
+- **`--identifier`** — a stable `dc:identifier` (for example
+  `urn:uuid:2b9c1d84-7a3e-4f65-b0d1-6c8e4a7f9e12`). Without it every build gets a
+  new UUID, and a reading system treats the file as a different book. A value
+  you pass is also refined with ONIX identifier-type `01`.
+- **`--isbn`** — a second identifier, the ISBN-13 as printed
+  (`978-3-16-148410-0`), refined with identifier-type `15`.
+- **`--publisher` / `--rights` / `--description`** — `dc:publisher`,
+  `dc:rights` and `dc:description`.
+- **`--series` / `--series-index`** — `belongs-to-collection` with
+  `collection-type` `series` and, when the index is set, `group-position`.
+  The series name is also the title-page line between the subtitle and the
+  author (EPUB always; HTML and PDF when `--title-page` is set).
+- **Accessibility** — only what you pass, so an ordinary book makes no claim:
+  `--access-mode`, `--access-mode-sufficient`, `--accessibility-feature` and
+  `--accessibility-hazard` (each repeatable), `--accessibility-summary`,
+  `--conforms-to` and `--certified-by`. The last is `a11y:certifiedBy`; when it
+  is set the package declares the `a11y:` prefix, and when `--conforms-to` is
+  set too it refines that claim.
 - **`--css <file>`** — a shared stylesheet flag that also applies to `html` and
   `pdf` output. For EPUB it is appended after the bundled reading stylesheet
   (so author rules win) and referenced from every content document — e.g. to
@@ -80,12 +98,18 @@ applying CSS classes or image dimensions. Code examples remain literal.
 ```swift
 import SwiftTextEPUB
 
-let metadata = EpubMetadata(
+var metadata = EpubMetadata(
     title: "The Shattered Skies",
     authors: ["Elise Kummer"],
     language: "en",
+    identifier: "urn:uuid:2b9c1d84-7a3e-4f65-b0d1-6c8e4a7f9e12",
     coverImage: try? Data(contentsOf: coverURL),
     coverImageFilename: "cover.jpg")
+metadata.identifierType = "01"
+metadata.publisher = "ELRIXEN Books"
+metadata.isbn = "978-3-16-148410-0"
+metadata.series = "Legal English for Lawyers"
+metadata.seriesPosition = "1"
 
 try MarkdownToEpub.convert(
     markdown, to: outputURL, metadata: metadata,
