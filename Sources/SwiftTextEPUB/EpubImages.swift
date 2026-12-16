@@ -95,11 +95,13 @@ struct EpubImageCollector {
 	}
 
 	/// The in-package path of the image at `source`, copying it on first use;
-	/// `nil` when it isn't a readable local image in a supported format.
+	/// `nil` when it isn't a readable local image in a supported format. A
+	/// fragment (`diagram.svg#detail`) is kept on the returned path.
 	private mutating func packagedPath(forSource source: String) -> String? {
-		guard let url = resolvedURL(source) else { return nil }
+		guard let (url, fragment) = resolvedURL(source) else { return nil }
+		let suffix = fragment.map { "#" + $0 } ?? ""
 		let key = url.standardizedFileURL.path
-		if let path = pathsByFile[key] { return path }
+		if let path = pathsByFile[key] { return path + suffix }
 		guard let data = try? Data(contentsOf: url), !data.isEmpty,
 		      let format = EpubImageFormat.sniff([UInt8](data.prefix(16))) ?? EpubImageFormat.fromExtension(of: url.lastPathComponent)
 		else { return nil }
@@ -108,23 +110,36 @@ struct EpubImageCollector {
 		takenPaths.insert(path.lowercased())
 		pathsByFile[key] = path
 		images.append(EpubImage(id: "img-\(images.count + 1)", path: path, mediaType: format.mediaType, data: data))
-		return path
+		return path + suffix
 	}
 
-	/// A local file URL for `source`, or `nil` for remote and `data:` sources.
-	private func resolvedURL(_ source: String) -> URL? {
+	/// A local file URL for `source` and its fragment, or `nil` for remote and
+	/// `data:` sources and files that don't exist.
+	private func resolvedURL(_ source: String) -> (url: URL, fragment: String?)? {
 		let source = source.trimmingCharacters(in: .whitespaces)
 		guard !source.isEmpty, !source.hasPrefix("#") else { return nil }
 		if let url = URL(string: source), let scheme = url.scheme?.lowercased(), scheme.count > 1 {
-			return scheme == "file" ? url : nil
+			guard scheme == "file", FileManager.default.fileExists(atPath: url.path) else { return nil }
+			return (url, url.fragment)
 		}
+		// A file name may itself contain `#`, so the whole source is tried before
+		// the part ahead of a fragment.
+		if let url = resolvedFileURL(source) { return (url, nil) }
+		if let hash = source.firstIndex(of: "#"), let url = resolvedFileURL(String(source[..<hash])) {
+			return (url, String(source[source.index(after: hash)...]))
+		}
+		return nil
+	}
+
+	/// The existing local file at `path`, absolute or relative to ``baseURL``.
+	private func resolvedFileURL(_ path: String) -> URL? {
 		// A Markdown path may be written raw (`my photo.png`) or percent-encoded
 		// (`my%20photo.png`); try it as written first.
-		var candidates = [source]
-		if let decoded = source.removingPercentEncoding, decoded != source { candidates.append(decoded) }
+		var candidates = [path]
+		if let decoded = path.removingPercentEncoding, decoded != path { candidates.append(decoded) }
 		for candidate in candidates {
 			let url: URL
-			if candidate.hasPrefix("/") {
+			if Self.isAbsolutePath(candidate) {
 				url = URL(fileURLWithPath: candidate)
 			} else if let baseURL {
 				url = baseURL.appendingPathComponent(candidate)
@@ -134,6 +149,21 @@ struct EpubImageCollector {
 			if FileManager.default.fileExists(atPath: url.path) { return url }
 		}
 		return nil
+	}
+
+	/// Whether `path` is absolute on this platform: `/…`, and on Windows also a
+	/// drive-qualified (`C:/…`, `C:\…`) path or one starting with `\` (UNC
+	/// `\\server\…` or the current drive's root).
+	private static func isAbsolutePath(_ path: String) -> Bool {
+		if path.hasPrefix("/") { return true }
+		#if os(Windows)
+		if path.hasPrefix("\\") { return true }
+		let scalars = Array(path.unicodeScalars.prefix(3))
+		return scalars.count == 3 && scalars[0].isASCII && CharacterSet.letters.contains(scalars[0])
+			&& scalars[1] == ":" && (scalars[2] == "/" || scalars[2] == "\\")
+		#else
+		return false
+		#endif
 	}
 
 	/// `images/<name>.<ext>` with the name reduced to characters that need no

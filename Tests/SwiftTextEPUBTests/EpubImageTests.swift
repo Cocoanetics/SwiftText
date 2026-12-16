@@ -86,4 +86,29 @@ struct EpubImageTests {
 		#expect(string(file(files, "OEBPS/text/ch001.xhtml")).contains(#"src="../images/my-photo.png""#))
 		#expect(file(files, "OEBPS/images/my-photo.png") != nil)
 	}
+
+	@Test("an SVG fragment is kept on the rewritten src and the file packaged once")
+	func keepsFragments() throws {
+		let directory = try makeAssets()
+		defer { try? FileManager.default.removeItem(at: directory) }
+		let fileURL = directory.appendingPathComponent("assets/mark.svg").absoluteString
+		let markdown = "# One\n\n![a](assets/mark.svg#detail)\n\n![b](\(fileURL)#overview)\n"
+		let files = MarkdownToEpub.makeFiles(markdown, metadata: fixedMetadata(), options: EpubOptions(baseURL: directory))
+		let body = string(file(files, "OEBPS/text/ch001.xhtml"))
+		#expect(body.contains(#"src="../images/mark.svg#detail""#))
+		#expect(body.contains(#"src="../images/mark.svg#overview""#))
+		#expect(files.filter { $0.path.hasPrefix("OEBPS/images/") }.count == 1)
+	}
+
+	@Test("a native absolute path is packaged without a base directory")
+	func absolutePaths() throws {
+		let directory = try makeAssets()
+		defer { try? FileManager.default.removeItem(at: directory) }
+		// The platform's own spelling: `/…` here, `C:\…` on Windows.
+		let path = directory.appendingPathComponent("assets").appendingPathComponent("photo.png")
+			.withUnsafeFileSystemRepresentation { String(cString: $0!) }
+		let files = MarkdownToEpub.makeFiles("# One\n\n![p](<\(path)>)\n", metadata: fixedMetadata(), options: EpubOptions())
+		#expect(string(file(files, "OEBPS/text/ch001.xhtml")).contains(#"src="../images/photo.png""#))
+		#expect(file(files, "OEBPS/images/photo.png")?.data == EpubTests.onePixelPNG)
+	}
 }
