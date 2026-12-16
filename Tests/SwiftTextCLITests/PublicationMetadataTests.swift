@@ -65,6 +65,7 @@ struct PublicationMetadataTests {
 		#expect(text.contains("/Author (A. Writer)"))
 	}
 
+	#if os(macOS) || os(Linux) || os(Windows)
 	@Test("EPUB flags reach the package", .enabled(if: unzipAvailable))
 	func epubFlagsReachThePackage() async throws {
 		let directory = FileManager.default.temporaryDirectory.appendingPathComponent("swifttext-epub-\(UUID().uuidString)")
@@ -94,6 +95,7 @@ struct PublicationMetadataTests {
 		let ncx = try unzipped(output, "OEBPS/toc.ncx")
 		#expect(ncx.contains("content=\"\(identifier)\""))
 	}
+	#endif
 }
 
 @Suite("PDF catalog language")
@@ -159,6 +161,7 @@ struct PDFCatalogLanguageTests {
 	#endif
 }
 
+#if os(macOS) || os(Linux) || os(Windows)
 private let unzipAvailable = FileManager.default.isExecutableFile(atPath: "/usr/bin/unzip")
 
 private func unzipped(_ archive: URL, _ name: String) throws -> String {
@@ -174,6 +177,7 @@ private func unzipped(_ archive: URL, _ name: String) throws -> String {
 	try #require(process.terminationStatus == 0)
 	return text
 }
+#endif
 
 /// A one-page-less classic-xref PDF. `catalog` is object 1's dictionary, including `<< >>`.
 private func classicPDF(catalog: String) -> Data {

@@ -55,6 +55,9 @@ func expectWellFormedXML(_ xml: String, _ label: String, sourceLocation: SourceL
 	}
 }
 
+// `Process` is a desktop API. iOS, tvOS and watchOS type-check this file, and
+// `.enabled(if:)` does not keep them from seeing a `Process()` reference.
+#if os(macOS) || os(Linux) || os(Windows)
 /// True when `epubcheck` is on `PATH` or in a common install location.
 let epubcheckAvailable = commandExecutable("epubcheck") != nil
 
@@ -81,6 +84,7 @@ func commandExecutable(_ name: String) -> String? {
 		FileManager.default.isExecutableFile(atPath: $0)
 	}
 }
+#endif
 
 private final class StrictXMLDelegate: NSObject, XMLParserDelegate {
 	var error: Error?

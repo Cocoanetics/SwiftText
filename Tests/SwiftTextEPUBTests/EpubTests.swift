@@ -211,6 +211,7 @@ struct EpubTests {
 		#expect(certifiedOPF.contains("prefix=\"a11y: http://www.idpf.org/epub/vocab/package/a11y/#\""))
 	}
 
+	#if os(macOS) || os(Linux) || os(Windows)
 	@Test("epubcheck accepts the publication metadata", .enabled(if: epubcheckAvailable))
 	func epubcheckPublication() throws {
 		var metadata = fixedMetadata(title: "Sample", authors: ["A. Writer"], language: "en-GB")
@@ -236,6 +237,7 @@ struct EpubTests {
 		let output = try runEpubcheck(url)
 		#expect(output.status == 0, "epubcheck failed:\n\(output.text)")
 	}
+	#endif
 
 	// MARK: - Citations
 
