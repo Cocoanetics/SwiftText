@@ -53,6 +53,18 @@ struct RenderPDFTests {
 		#endif
 	}
 
+	@Test("A language tag is the catalog /Lang, and an empty tag is omitted")
+	func writesCatalogLanguage() async throws {
+		let english = try await HTMLRenderer.renderPDF(html: "<h1>Body</h1>", language: "en-GB")
+		let text = String(decoding: english, as: UTF8.self)
+		#expect(text.contains("/Lang (en-GB)"))
+
+		let omitted = try await HTMLRenderer.renderPDF(html: "<h1>Body</h1>")
+		#expect(!String(decoding: omitted, as: UTF8.self).contains("/Lang"))
+		let blank = try await HTMLRenderer.renderPDF(html: "<h1>Body</h1>", language: "  ")
+		#expect(!String(decoding: blank, as: UTF8.self).contains("/Lang"))
+	}
+
 	@Test("FlateDecode shrinks text-heavy PDFs several-fold")
 	func compressionShrinksOutput() async throws {
 		// A long, text-heavy document — the case the swift engine bloated on.

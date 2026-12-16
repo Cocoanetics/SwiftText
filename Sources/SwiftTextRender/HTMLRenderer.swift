@@ -114,7 +114,7 @@ public enum HTMLRenderer {
 	///   - options: Page geometry, and how images referenced by URL are loaded
 	///     (fetched over HTTP by default; see `RenderOptions.imageLoader`).
 	///   - title: Optional document title written to the PDF Info dictionary.
-	///   - authors: Document authors written to the PDF Info dictionary.
+	///   - authors: Document authors written to the PDF Info dictionary. `language` is the catalog `/Lang` (omitted when nil or empty).
 	///   - warningHandler: Receives warnings for images that cannot be rendered.
 	///     By default, warnings are written to standard error.
 	public static func renderPDF(
@@ -124,17 +124,16 @@ public enum HTMLRenderer {
 		baseURL: URL? = nil,
 		options: RenderOptions = RenderOptions(),
 		title: String? = nil,
-		authors: [String] = [],
+		authors: [String] = [], language: String? = nil,
 		warningHandler: ((String) -> Void)? = nil
 	) async throws -> Data {
-		try await renderPDFWithAnchors(html: html, css: css, fonts: fonts, baseURL: baseURL, options: options,
-		                               title: title, authors: authors, warningHandler: warningHandler).data
+		try await renderPDFWithAnchors(html: html, css: css, fonts: fonts, baseURL: baseURL, options: options, title: title, authors: authors, language: language, warningHandler: warningHandler).data
 	}
 
 	/// Render an HTML string to PDF bytes, also reporting which page each
 	/// element `id` (and `<a name>`) lands on.
 	///
-	/// Takes the same parameters as ``renderPDF(html:css:fonts:baseURL:options:title:authors:warningHandler:)``.
+	/// Takes the same parameters as ``renderPDF(html:css:fonts:baseURL:options:title:authors:language:warningHandler:)``.
 	/// In-document `<a href="#id">` links to a known anchor are written as
 	/// internal `/GoTo` destinations; unknown fragments and external URLs stay
 	/// `/URI` actions.
@@ -145,7 +144,7 @@ public enum HTMLRenderer {
 		baseURL: URL? = nil,
 		options: RenderOptions = RenderOptions(),
 		title: String? = nil,
-		authors: [String] = [],
+		authors: [String] = [], language: String? = nil,
 		warningHandler: ((String) -> Void)? = nil
 	) async throws -> RenderedPDF {
 		let builder = try await DomBuilder(html: Data(html.utf8), baseURL: baseURL)
@@ -281,6 +280,7 @@ public enum HTMLRenderer {
 		if !authors.isEmpty {
 			pdf.info["Author"] = PDFString(authors.joined(separator: "; "))
 		}
+		if let language = language?.trimmingCharacters(in: .whitespacesAndNewlines), !language.isEmpty { pdf.catalog["Lang"] = PDFString(language) }
 		let fontBuilder = FontResourceBuilder(pdf: pdf, compress: options.compressStreams)
 		var pageObjects: [PDFDictionary] = []
 		for run in runs {
