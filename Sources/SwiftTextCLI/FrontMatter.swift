@@ -51,6 +51,7 @@ struct HeadingEntry: Equatable {
 	var level: Int
 	var id: String
 	var text: String
+	var isUnlisted = false
 }
 
 /// Page numbers and running heads for the swift engine, as `@page` margin boxes.
@@ -170,12 +171,17 @@ enum FrontMatterHTML {
 			      let idRange = match.range(of: #"id="([^"]*)""#, options: .regularExpression),
 			      let open = match.firstIndex(of: ">"), let close = match.range(of: "</h", options: .backwards) else { continue }
 			let id = String(match[idRange].dropFirst(4).dropLast())
+			let tag = String(match[..<open])
+			let classRange = tag.range(of: #"\bclass="[^"]*""#, options: .regularExpression)
+			let classes = classRange.map { tag[$0].dropFirst(7).dropLast().split(whereSeparator: \.isWhitespace) } ?? []
 			let inner = String(match[match.index(after: open)..<close.lowerBound])
 			// An image contributes its alt text, which is escaped inside the attribute.
 			let withAlt = inner.replacingOccurrences(of: ##"<img\b[^>]*?\balt="([^"]*)"[^>]*>"##, with: "$1", options: .regularExpression)
 			let text = unescape(withAlt.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression))
 				.trimmingCharacters(in: .whitespacesAndNewlines)
-			if !id.isEmpty && !text.isEmpty { result.append(HeadingEntry(level: level, id: id, text: text)) }
+			if !id.isEmpty && !text.isEmpty {
+				result.append(HeadingEntry(level: level, id: id, text: text, isUnlisted: classes.contains("unlisted")))
+			}
 		}
 		return result
 	}
@@ -186,7 +192,7 @@ enum FrontMatterHTML {
 		var started = false
 		return headings.filter { heading in
 			if heading.level == chapterLevel { started = true }
-			return started && heading.level >= chapterLevel && heading.level <= chapterLevel + depth
+			return started && !heading.isUnlisted && heading.level >= chapterLevel && heading.level <= chapterLevel + depth
 		}
 	}
 
@@ -258,7 +264,7 @@ enum FrontMatterHTML {
 	static func droppingTitleHeading(_ title: String, markdown: String, body: String) -> (body: String, id: String?) {
 		guard let heading = MarkdownToHTML.openingHeading(markdown, stripHeadingID: true), heading.level == 1,
 		      heading.text == title.trimmingCharacters(in: .whitespacesAndNewlines),
-		      let open = body.range(of: #"^\s*<h1( id="[^"]*")?>"#, options: .regularExpression),
+		      let open = body.range(of: #"^\s*<h1(\s[^>]*)?>"#, options: .regularExpression),
 		      let close = body.range(of: "</h1>", range: open.upperBound..<body.endIndex) else { return (body, nil) }
 		var rest = body[close.upperBound...]
 		if rest.first == "\n" { rest = rest.dropFirst() }

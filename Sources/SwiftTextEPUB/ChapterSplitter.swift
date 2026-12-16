@@ -23,6 +23,10 @@ struct EpubChapter {
 	/// Front matter is emitted in the spine but kept out of the reading-order
 	/// table of contents (it has no chapter heading of its own).
 	let isFrontmatter: Bool
+	/// Heading classes also style the chapter's section; unlisted chapters stay
+	/// in the spine without appearing in either navigation document.
+	var classes: [String] = []
+	var isUnlisted = false
 	/// Sub-headings listed beneath the chapter in the table of contents, nested
 	/// by level. Empty unless a TOC depth below the chapter level is requested.
 	var subentries: [EpubTocEntry] = []
@@ -84,17 +88,20 @@ enum ChapterSplitter {
 			let (body, headingIDs) = renderBody(run.blocks, footnotes: footnotes, citations: citations?.relative(to: id), source: source)
 			let (title, titleHeadingCount) = chapterTitle(from: run.blocks, fallback: titleFallback)
 			var chapter = EpubChapter(id: id, title: title, bodyXHTML: body, isFrontmatter: isFrontmatter)
+			if let heading = run.heading, let attributes = MarkdownAttributes.heading(heading).attributes {
+				chapter.classes = attributes.classes
+				chapter.isUnlisted = attributes.isUnlisted
+			}
 			if !isFrontmatter && tocDepth > 0 {
 				let headings = run.blocks.flatMap(headings(in:))
 				// The renderer gives headings ids in document order, so the two lists
 				// line up; if they ever don't, link entries to the chapter instead.
 				let fragments = headingIDs.count == headings.count ? headingIDs : Array(repeating: nil, count: headings.count)
 				let listed = zip(headings, fragments).dropFirst(titleHeadingCount).filter {
-					$0.0.level > level && $0.0.level <= level + tocDepth
+					$0.0.level > level && $0.0.level <= level + tocDepth && MarkdownAttributes.heading($0.0).attributes?.isUnlisted != true
 				}
 				chapter.subentries = nest(listed.compactMap { heading, id in
-					let text = SwiftMarkdownHTMLRenderer.splitHeadingID(
-						swiftMarkdownPlainText(of: heading).trimmingCharacters(in: .whitespacesAndNewlines)).text
+					let text = swiftMarkdownPlainText(of: MarkdownAttributes.heading(heading).heading).trimmingCharacters(in: .whitespacesAndNewlines)
 					return text.isEmpty ? nil : EpubTocEntry(title: text, fragment: id, level: heading.level)
 				})
 			}
@@ -137,7 +144,7 @@ enum ChapterSplitter {
 	private static func chapterTitle(from blocks: [BlockMarkup], fallback: String) -> (title: String, headingCount: Int) {
 		let leadingHeadings = blocks.prefix { $0 is Heading }.compactMap { $0 as? Heading }
 		let parts = leadingHeadings
-			.map { SwiftMarkdownHTMLRenderer.splitHeadingID(swiftMarkdownPlainText(of: $0).trimmingCharacters(in: .whitespacesAndNewlines)).text }
+			.map { swiftMarkdownPlainText(of: MarkdownAttributes.heading($0).heading).trimmingCharacters(in: .whitespacesAndNewlines) }
 			.filter { !$0.isEmpty }
 		guard let first = parts.first else { return (fallback, 0) }
 		return isBareLabel(first) ? (parts.joined(separator: ": "), leadingHeadings.count) : (first, 1)
@@ -182,10 +189,10 @@ enum ChapterSplitter {
 	private static func headingIDs(in html: String) -> [String?] {
 		var ids: [String?] = []
 		var remainder = html[...]
-		while let range = remainder.range(of: #"<h[1-6]( id="[^"]*")?>"#, options: .regularExpression) {
+		while let range = remainder.range(of: #"<h[1-6](\s[^>]*)?>"#, options: .regularExpression) {
 			let tag = remainder[range]
-			if let open = tag.range(of: "id=\"") {
-				ids.append(String(tag[open.upperBound...].dropLast(2)))
+			if let open = tag.range(of: "id=\""), let close = tag[open.upperBound...].firstIndex(of: "\"") {
+				ids.append(String(tag[open.upperBound..<close]))
 			} else {
 				ids.append(nil)
 			}

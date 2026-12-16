@@ -55,6 +55,13 @@ struct MarkdownAttributedStringRendererTests {
 		#expect(kinds(attributed.runs.first) == [.header(level: 1)])
 	}
 
+	@Test func pandocAttributesAreConsumed() {
+		let attributed = render("# Title {.prelim}\n\n::: {.book .centre}\nA **line**\n:::")
+		#expect(wholeString(attributed) == "TitleA line")
+		#expect(kinds(attributed.runs.first) == [.header(level: 1)])
+		#expect(style(firstRun(attributed) { $0 == "line" }).contains(.stronglyEmphasized))
+	}
+
 	@Test func headingLevelsOneThroughSix() {
 		for level in 1...6 {
 			let attributed = render(String(repeating: "#", count: level) + " H")

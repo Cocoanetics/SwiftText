@@ -22,6 +22,7 @@ extension WebKitBrowser {
 			const normalize = s => s.replace(/\\s+/g, ' ').trim();
 			const result = [];
 			for (const heading of Array.from(document.querySelectorAll('h1,h2,h3,h4,h5,h6'))) {
+				if (heading.classList.contains('unlisted')) continue;
 				const title = normalize(heading.textContent || '');
 				const searchText = title.slice(0, 40).trim();
 				if (!searchText) continue;

@@ -44,6 +44,35 @@ swifttext render manuscript.md -o book.epub \
   (so author rules win) and referenced from every content document — e.g. to
   swap the default scene-break rule for custom artwork.
 
+## Markdown attributes
+
+Trailing Pandoc attributes are consumed across `render` formats:
+
+```markdown
+# Copyright {.prelim .copyright}
+
+# Thanks {.unlisted .unnumbered}
+
+![A mark](mark.svg){.centre width=35% height=100}
+
+::: {.book .centre}
+A centred line
+:::
+```
+
+Heading classes appear on both the heading and its EPUB chapter `<section>`.
+For example, `.copyright h1 { display: none }` in `--css` hides the title while
+keeping the rest of that chapter. Explicit ids (`{#copyright .prelim}`) also
+work. `.unlisted` omits a heading from nav/NCX and HTML/PDF contents and PDF
+bookmarks, while retaining the chapter in the EPUB spine. `.unnumbered` is
+accepted; headings are not automatically numbered.
+
+Image attributes emit `id`, `class`, `width` and `height` on `<img>`. Fenced divs
+become `<div>` in HTML, EPUB and PDF, with Markdown parsed inside; `::: centre`
+is shorthand for `::: {.centre}`, and divs can nest. Pages and DOCX keep the
+content and images while consuming the attributes and div fences, without
+applying CSS classes or image dimensions. Code examples remain literal.
+
 ## Library
 
 ```swift

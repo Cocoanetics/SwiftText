@@ -10,6 +10,12 @@ struct MarkdownToHTMLTests {
 		#expect(MarkdownToHTML.convert("###### Deep") == "<h6>Deep</h6>")
 	}
 
+	@Test func attributedHeadingTitles() {
+		#expect(MarkdownToHTML.firstHeadingPlainText("# Copyright {.prelim .copyright}", stripHeadingID: true) == "Copyright")
+		#expect(MarkdownToHTML.openingHeading("# *Thanks* {.unlisted}", stripHeadingID: true)?.text == "Thanks")
+		#expect(MarkdownToHTML.firstHeadingPlainText("# `{.literal}`", stripHeadingID: true) == "{.literal}")
+	}
+
 	@Test func paragraphs() {
 		let input = "First paragraph.\n\nSecond paragraph."
 		let html = MarkdownToHTML.convert(input)

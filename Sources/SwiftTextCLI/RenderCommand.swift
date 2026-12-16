@@ -208,7 +208,7 @@ struct Render: AsyncParsableCommand {
 				throw ValidationError("--toc-depth must be between 0 and 5, got \(tocDepth).")
 			}
 		}
-		let resolvedTitle = title ?? inferTitle(from: markdownText, stripHeadingID: chosenFormat == .html || chosenFormat == .pdf)
+		let resolvedTitle = title ?? inferTitle(from: markdownText, stripHeadingID: true)
 			?? (input.map { URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent } ?? "Untitled")
 
 		switch chosenFormat {

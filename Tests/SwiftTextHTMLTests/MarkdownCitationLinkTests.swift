@@ -60,10 +60,11 @@ struct MarkdownCitationLinkTests {
 		#expect(html.contains("<a href=\"https://x.org\">the paper [1]</a>"))
 	}
 
-	@Test("Default output is unchanged")
-	func defaultsUnchanged() {
+	@Test("Explicit heading attributes are consumed; generated ids and citations remain opt-in")
+	func defaultAttributes() {
 		let html = MarkdownToHTML.convert("## Hi {#x}\n\n- [1] a\n\nSee [1].")
-		#expect(html.contains("<h2>Hi {#x}</h2>"))
+		#expect(html.contains("<h2 id=\"x\">Hi</h2>"))
+		#expect(MarkdownToHTML.convert("## Hi") == "<h2>Hi</h2>")
 		#expect(!html.contains("citation-1"))
 	}
 

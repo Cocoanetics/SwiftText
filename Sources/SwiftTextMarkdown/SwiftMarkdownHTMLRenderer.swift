@@ -52,8 +52,8 @@ public enum SwiftMarkdownHTMLRenderer {
 
 		/// Gives every heading an `id` — a GitHub-style slug of its text (lowercased,
 		/// punctuation dropped, spaces hyphenated, Unicode letters kept, duplicates
-		/// suffixed `-1`, `-2`, …) — and honours a trailing `{#custom-id}` attribute,
-		/// which is removed from the rendered text.
+		/// suffixed `-1`, `-2`, …). Explicit ids and classes in trailing Pandoc
+		/// attributes are always honoured and removed from the rendered text.
 		public static let headingIDs = Options(rawValue: 1 << 2)
 
 		/// Makes numeric citations clickable. A list item starting with `[n]` gets
@@ -83,13 +83,10 @@ public enum SwiftMarkdownHTMLRenderer {
 		return renderer.referenceNumbers
 	}
 
-	/// Splits a trailing `{#custom-id}` heading attribute off the heading's plain text.
+	/// Splits trailing Pandoc heading attributes off plain text and returns the id.
 	public static func splitHeadingID(_ text: String) -> (text: String, id: String?) {
-		guard let range = text.range(of: #"\s*\{#([^\s{}<>&"']+)\}$"#, options: .regularExpression) else {
-			return (text, nil)
-		}
-		let attribute = text[range].trimmingCharacters(in: .whitespaces)
-		return (String(text[..<range.lowerBound]), String(attribute.dropFirst(2).dropLast()))
+		let split = MarkdownAttributes.splitTrailing(text)
+		return (split.text, split.attributes?.id)
 	}
 
 	public static func convert(_ markdown: String, options: Options = []) -> String {
@@ -127,7 +124,7 @@ public enum SwiftMarkdownHTMLRenderer {
 		renderer.referenceNumbers = citationNumbers ?? []
 		renderer.hasSharedCitationNumbers = citationNumbers != nil
 		let prepared = source.map { preservingAutolinkEntities(in: document, source: $0, options: options) } ?? document
-		renderer.visit(prepared)
+		renderer.visit(MarkdownAttributes.prepare(prepared))
 		return renderer.flush()
 	}
 }
@@ -185,33 +182,28 @@ private struct HTMLRenderer: MarkupVisitor {
 
 	mutating func visitHeading(_ heading: Heading) {
 		let level = max(1, min(heading.level, 6))
-		guard options.contains(.headingIDs) else {
-			output += "<h\(level)>"
-			visitInlines(of: heading)
-			output += "</h\(level)>"
-			return
-		}
-		let plain = swiftMarkdownPlainText(of: heading).trimmingCharacters(in: .whitespacesAndNewlines)
-		var explicitID = SwiftMarkdownHTMLRenderer.splitHeadingID(plain).id
-		let attribute = explicitID.map { "{#\($0)}" } ?? ""
-		let saved = output
-		output = ""
-		visitInlines(of: heading)
-		var content = output
-		output = saved
-		if explicitID != nil {
-			if let range = content.range(of: attribute, options: [.backwards]),
-			   content[range.upperBound...].allSatisfy(\.isWhitespace) {
-				content = String(content[..<range.lowerBound])
-				while content.last?.isWhitespace == true { content.removeLast() }
-			} else {
-				explicitID = nil
+		let parsed = MarkdownAttributes.heading(heading)
+		var attributes = parsed.attributes ?? MarkdownAttributes()
+		if options.contains(.headingIDs) {
+			let plain = swiftMarkdownPlainText(of: parsed.heading).trimmingCharacters(in: .whitespacesAndNewlines)
+			if let id = attributes.id { usedHeadingIDs.insert(id) } else {
+				let id = uniqueHeadingID(slug(of: plain))
+				if !id.isEmpty { attributes.id = id }
 			}
 		}
-		let id = explicitID ?? uniqueHeadingID(slug(of: plain))
-		if let explicitID { usedHeadingIDs.insert(explicitID) }
-		let idAttribute = id.isEmpty ? "" : " id=\"\(escapeAttribute(id))\""
-		output += "<h\(level)\(idAttribute)>\(content)</h\(level)>"
+		output += "<h\(level)\(attributes.html)>"
+		visitInlines(of: parsed.heading)
+		output += "</h\(level)>"
+	}
+
+	mutating func visitBlockDirective(_ directive: BlockDirective) {
+		guard let attributes = MarkdownAttributes.fencedDiv(directive) else { defaultVisit(directive); return }
+		output += "<div\(attributes.html)>\n"
+		for (index, child) in directive.children.enumerated() {
+			if index > 0 { output += "\n" }
+			visit(child)
+		}
+		output += "\n</div>"
 	}
 
 	mutating func visitText(_ text: Text) {
@@ -293,12 +285,16 @@ private struct HTMLRenderer: MarkupVisitor {
 	}
 
 	mutating func visitImage(_ image: Image) {
+		emitImage(image)
+	}
+
+	private mutating func emitImage(_ image: Image, attributes: MarkdownAttributes? = nil) {
 		let src = image.source ?? ""
 		// Walk all descendants so alt text from nested inline formatting
 		// (e.g. `![*diagram*](img.png)` or `![link [label]](...)`) is
 		// preserved rather than silently dropped.
 		let alt = swiftMarkdownPlainText(of: image)
-		output += "<img src=\"\(escapeAttribute(src))\" alt=\"\(escapeAttribute(alt))\"\(voidClose)"
+		output += "<img src=\"\(escapeAttribute(src))\" alt=\"\(escapeAttribute(alt))\"\(attributes?.html ?? "")\(voidClose)"
 	}
 
 	mutating func visitCodeBlock(_ codeBlock: CodeBlock) {
@@ -402,13 +398,24 @@ private struct HTMLRenderer: MarkupVisitor {
 		defer { if blockInlines { insideRawAnchor = false } }
 		var pending = ""
 		var hasPending = false
-		for child in parent.children {
+		let children = MarkdownAttributes.coalescingText(in: parent)
+		var skip = false
+		for (index, child) in children.enumerated() {
+			if skip { skip = false; continue }
 			if let text = child as? Text {
 				pending += text.string
 				hasPending = true
 				continue
 			}
 			if hasPending { emitText(pending); pending = ""; hasPending = false }
+			if let image = child as? Image, index + 1 < children.count, let text = children[index + 1] as? Text {
+				let split = MarkdownAttributes.imageSuffix(text.string)
+				emitImage(image, attributes: split.attributes)
+				pending = split.text
+				hasPending = true
+				skip = true
+				continue
+			}
 			visit(child)
 		}
 		if hasPending { emitText(pending) }
