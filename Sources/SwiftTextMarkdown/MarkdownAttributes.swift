@@ -134,7 +134,8 @@ private struct AttributeRewriter: MarkupRewriter {
 		let original = strippingAttributes ? MarkdownAttributes.coalescingText(in: markup) : Array(markup.children)
 		var children = original.compactMap { visit($0) }
 		if markup is BlockContainer {
-			children = FencedDivs.group(children.compactMap { $0 as? BlockMarkup }).map { $0 as Markup }
+			let blocks = FencedDivs.group(children.compactMap { $0 as? BlockMarkup })
+			children = (strippingAttributes ? blocks.flatMap(FencedDivs.unwrapping) : blocks).map { $0 as Markup }
 		} else if strippingAttributes, markup is InlineContainer {
 			for index in children.indices.dropFirst() where children[index - 1] is Image {
 				if let text = children[index] as? Text {
@@ -156,6 +157,11 @@ private struct AttributeRewriter: MarkupRewriter {
 /// fences remain literal text, and nested fences form nested directives.
 private enum FencedDivs {
 	static let directiveName = "SwiftTextFencedDiv"
+
+	static func unwrapping(_ block: BlockMarkup) -> [BlockMarkup] {
+		guard let directive = block as? BlockDirective, MarkdownAttributes.fencedDiv(directive) != nil else { return [block] }
+		return directive.children.compactMap { $0 as? BlockMarkup }.flatMap(unwrapping)
+	}
 
 	static func fence(_ block: BlockMarkup) -> String? {
 		guard let paragraph = block as? Paragraph, paragraph.children.allSatisfy({ $0 is Text }) else { return nil }
