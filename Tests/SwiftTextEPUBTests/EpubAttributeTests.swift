@@ -3,6 +3,48 @@ import Testing
 
 @Suite("EPUB Markdown attributes")
 struct EpubAttributeTests {
+	@Test("All-unlisted books retain one navigation entry", arguments: [1, 3], [false, true])
+	func allUnlistedNavigation(chapterCount: Int, frontmatter: Bool) {
+		let extra = (1..<chapterCount).map { "# Hidden \($0) {.unlisted}\n\nHidden body \($0)." }.joined(separator: "\n\n")
+		let source = (frontmatter ? "An epigraph.\n\n" : "") + "# Thanks {.prelim .unlisted}\n\nThank you.\n\n" + extra
+		let files = MarkdownToEpub.makeFiles(source, metadata: fixedMetadata(), options: EpubOptions())
+		let firstID = frontmatter ? "ch002" : "ch001"
+		let nav = string(file(files, "OEBPS/nav.xhtml"))
+		let toc = nav.components(separatedBy: "</nav>")[0]
+		#expect(toc.components(separatedBy: "<li>").count - 1 == 1)
+		#expect(toc.contains("<a href=\"text/\(firstID).xhtml\">Thanks</a>"))
+		#expect(!toc.contains("Hidden"))
+		let ncx = string(file(files, "OEBPS/toc.ncx"))
+		#expect(ncx.components(separatedBy: "<navPoint ").count - 1 == 1)
+		#expect(ncx.contains("<navLabel><text>Thanks</text></navLabel>"))
+		#expect(ncx.contains("<content src=\"text/\(firstID).xhtml\"/>"))
+		#expect(!ncx.contains("Hidden"))
+		let first = string(file(files, "OEBPS/text/\(firstID).xhtml"))
+		#expect(first.contains(#"<section epub:type="chapter" class="prelim unlisted">"#))
+		#expect(first.contains("Thank you."))
+		if frontmatter {
+			#expect(!toc.contains("text/ch001.xhtml"))
+			#expect(string(file(files, "OEBPS/text/ch001.xhtml")).contains("An epigraph."))
+		}
+		let opf = string(file(files, "OEBPS/content.opf"))
+		for index in 0..<chapterCount {
+			let id = String(format: "ch%03d", index + (frontmatter ? 2 : 1))
+			#expect(opf.contains("<itemref idref=\"\(id)\""))
+		}
+		expectWellFormedXML(nav, "all-unlisted nav")
+		expectWellFormedXML(ncx, "all-unlisted NCX")
+	}
+
+	@Test("Unlisted chapters stay omitted when a later chapter is listed")
+	func laterListedChapter() {
+		let files = MarkdownToEpub.makeFiles("# Thanks {.unlisted}\n\nThank you.\n\n# Main\n\nBody.", metadata: fixedMetadata(), options: EpubOptions())
+		for path in ["OEBPS/nav.xhtml", "OEBPS/toc.ncx"] {
+			let nav = string(file(files, path))
+			#expect(!nav.contains(">Thanks<"))
+			#expect(nav.contains(">Main<"))
+		}
+	}
+
 	@Test("A fenced div around a chapter is recognised before splitting")
 	func divAroundChapter() {
 		let files = MarkdownToEpub.makeFiles("::: centre\n# Chapter\nBody\n:::", metadata: fixedMetadata(), options: EpubOptions())

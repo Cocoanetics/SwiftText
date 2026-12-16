@@ -64,8 +64,10 @@ Heading classes appear on both the heading and its EPUB chapter `<section>`.
 For example, `.copyright h1 { display: none }` in `--css` hides the title while
 keeping the rest of that chapter. Explicit ids (`{#copyright .prelim}`) also
 work. `.unlisted` omits a heading from nav/NCX and HTML/PDF contents and PDF
-bookmarks, while retaining the chapter in the EPUB spine. `.unnumbered` is
-accepted; headings are not automatically numbered.
+bookmarks, while retaining the chapter in the EPUB spine. If every chapter is
+`.unlisted`, EPUB keeps the first body chapter in nav/NCX so these required
+navigation documents remain valid. `.unnumbered` is accepted; headings are not
+automatically numbered.
 
 Image attributes emit `id`, `class`, `width` and `height` on `<img>`. Fenced divs
 become `<div>` in HTML, EPUB and PDF, with Markdown parsed inside; `::: centre`
