@@ -87,6 +87,24 @@ bookmarks, while retaining the chapter in the EPUB spine. If every chapter is
 navigation documents remain valid. `.unnumbered` is accepted; headings are not
 automatically numbered.
 
+A few chapter heading classes also set the chapter's structural semantics: the
+section's `epub:type` and DPUB-ARIA `role`, and the `epub:type` of its `<body>`.
+
+| Class | Section `epub:type` | `role` | `<body>` |
+|---|---|---|---|
+| (none) | `chapter` | `doc-chapter` | `bodymatter` |
+| `.part` | `part` | `doc-part` | `bodymatter` |
+| `.introduction` | `introduction` | `doc-introduction` | `frontmatter` |
+| `.copyright` | `copyright-page` | — | front/back |
+| `.dedication` | `dedication` | `doc-dedication` | front/back |
+| `.acknowledgements` (or `.acknowledgments`) | `acknowledgments` | `doc-acknowledgments` | front/back |
+| `.backmatter` | — | — | `backmatter` |
+
+"Front/back" is `frontmatter` before the first chapter or part and `backmatter`
+after it. Content before the first chapter heading stays `frontmatter`. The
+"Beginning" landmark points at the first `bodymatter` chapter. The cover's SVG
+wrapper carries `role="img"` and `aria-label="Cover: <title>"`.
+
 Image attributes emit `id`, `class`, `width` and `height` on `<img>`. Fenced divs
 become `<div>` in HTML, EPUB and PDF, with Markdown parsed inside; `::: centre`
 is shorthand for `::: {.centre}`, and divs can nest. Pages and DOCX keep the

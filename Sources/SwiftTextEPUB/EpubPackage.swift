@@ -34,7 +34,7 @@ enum EpubPackageBuilder {
 		// 4. Cover image + cover page.
 		if let cover {
 			files.append(EpubFile(path: "\(contentDirectory)/\(cover.path)", data: cover.data, compression: .stored))
-			files.append(text("\(contentDirectory)/text/cover.xhtml", coverXHTML(cover: cover, language: metadata.language)))
+			files.append(text("\(contentDirectory)/text/cover.xhtml", coverXHTML(cover: cover, metadata: metadata)))
 		}
 
 		// 5. Images the chapters show: bitmaps stored like the cover, SVG text deflated.
@@ -47,12 +47,14 @@ enum EpubPackageBuilder {
 		files.append(text("\(contentDirectory)/text/titlepage.xhtml", titlePageXHTML(metadata: metadata)))
 
 		// 7. Chapter content documents.
-		for chapter in chapters {
-			files.append(text("\(contentDirectory)/text/\(chapter.id).xhtml", chapterXHTML(chapter: chapter, language: metadata.language)))
+		let semantics = EpubSectionSemantics.resolve(chapters)
+		for (chapter, semantics) in zip(chapters, semantics) {
+			files.append(text("\(contentDirectory)/text/\(chapter.id).xhtml", chapterXHTML(chapter: chapter, semantics: semantics, language: metadata.language)))
 		}
 
 		// 8. Navigation documents.
-		files.append(text("\(contentDirectory)/nav.xhtml", navXHTML(metadata: metadata, chapters: chapters, hasCover: cover != nil)))
+		let firstBodyID = zip(chapters, semantics).first { $0.1.matter == .bodymatter }?.0.id
+		files.append(text("\(contentDirectory)/nav.xhtml", navXHTML(metadata: metadata, chapters: chapters, firstBodyID: firstBodyID, hasCover: cover != nil)))
 		files.append(text("\(contentDirectory)/toc.ncx", ncx(metadata: metadata, chapters: chapters)))
 
 		// 9. The package document last (its content depends on all the above).
@@ -106,22 +108,24 @@ enum EpubPackageBuilder {
 
 	// MARK: - Content documents
 
-	private static func chapterXHTML(chapter: EpubChapter, language: String) -> String {
-		let bodyType = chapter.isFrontmatter ? "frontmatter" : "bodymatter"
-		let sectionType = chapter.isFrontmatter ? "frontmatter" : "chapter"
-		let classes = chapter.classes.isEmpty ? "" : " class=\"\(XML.escapeAttribute(chapter.classes.joined(separator: " ")))\""
+	private static func chapterXHTML(chapter: EpubChapter, semantics: EpubSectionSemantics, language: String) -> String {
+		let attributes = [
+			semantics.sectionType.map { " epub:type=\"\($0)\"" },
+			semantics.role.map { " role=\"\($0)\"" },
+			chapter.classes.isEmpty ? nil : " class=\"\(XML.escapeAttribute(chapter.classes.joined(separator: " ")))\""
+		].compactMap { $0 }.joined()
 		// No id on the section: heading ids (slugs or `{#custom}`) are the only
 		// anchors in the body, so they can't collide with a wrapper id. The TOC
 		// links a chapter by its file alone.
 		let section = """
-		<section epub:type="\(sectionType)"\(classes)>
+		<section\(attributes)>
 		\(chapter.bodyXHTML)
 		</section>
 		"""
 		return xhtmlDocument(
 			title: chapter.title,
 			cssHref: "../styles/stylesheet.css",
-			bodyType: bodyType,
+			bodyType: semantics.matter.rawValue,
 			bodyClass: nil,
 			body: section,
 			language: language
@@ -152,21 +156,24 @@ enum EpubPackageBuilder {
 		)
 	}
 
-	private static func coverXHTML(cover: CoverImage, language: String) -> String {
+	private static func coverXHTML(cover: CoverImage, metadata: EpubMetadata) -> String {
 		let href = "../\(cover.path)"
+		// The accessible name, e.g. "Cover: The Title". Ace (axe) accepts
+		// `doc-cover` only on an <img>, so the SVG wrapper is a plain `img` role.
+		let name = XML.escapeAttribute("\(EpubNavLabels.labels(forLanguage: metadata.language).cover): \(metadata.title)")
 		let inner: String
 		if let width = cover.width, let height = cover.height, width > 0, height > 0 {
 			// An SVG wrapper scaled to the image lets the cover fill the screen
 			// while preserving aspect ratio — the technique reading systems expect.
 			inner = """
 			<div id="cover-image">
-			<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" width="100%" height="100%" viewBox="0 0 \(width) \(height)" preserveAspectRatio="xMidYMid meet">
+			<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" width="100%" height="100%" viewBox="0 0 \(width) \(height)" preserveAspectRatio="xMidYMid meet" role="img" aria-label="\(name)">
 			<image width="\(width)" height="\(height)" xlink:href="\(XML.escapeAttribute(href))"/>
 			</svg>
 			</div>
 			"""
 		} else {
-			inner = "<div id=\"cover-image\"><img src=\"\(XML.escapeAttribute(href))\" alt=\"Cover\"/></div>"
+			inner = "<div id=\"cover-image\"><img src=\"\(XML.escapeAttribute(href))\" alt=\"\(name)\" role=\"doc-cover\"/></div>"
 		}
 		return xhtmlDocument(
 			title: "Cover",
@@ -174,13 +181,13 @@ enum EpubPackageBuilder {
 			bodyType: "cover",
 			bodyClass: "cover",
 			body: inner,
-			language: language
+			language: metadata.language
 		)
 	}
 
 	// MARK: - Navigation
 
-	private static func navXHTML(metadata: EpubMetadata, chapters: [EpubChapter], hasCover: Bool) -> String {
+	private static func navXHTML(metadata: EpubMetadata, chapters: [EpubChapter], firstBodyID: String?, hasCover: Bool) -> String {
 		let tocItems = chapters.filter { !$0.isFrontmatter && !$0.isUnlisted }.map { chapter in
 			let link = "<a href=\"\(href(chapterID: chapter.id, fragment: nil))\">\(XML.escapeText(chapter.title))</a>"
 			guard !chapter.subentries.isEmpty else { return "      <li>\(link)</li>" }
@@ -194,8 +201,8 @@ enum EpubPackageBuilder {
 		}
 		landmarks += "      <li><a href=\"text/titlepage.xhtml\" epub:type=\"titlepage\">\(XML.escapeText(labels.titlePage))</a></li>\n"
 		landmarks += "      <li><a href=\"nav.xhtml#toc\" epub:type=\"toc\">\(XML.escapeText(labels.tableOfContents))</a></li>"
-		if let firstBody = chapters.first(where: { !$0.isFrontmatter }) {
-			landmarks += "\n      <li><a href=\"text/\(firstBody.id).xhtml\" epub:type=\"bodymatter\">\(XML.escapeText(labels.beginning))</a></li>"
+		if let firstBodyID {
+			landmarks += "\n      <li><a href=\"text/\(firstBodyID).xhtml\" epub:type=\"bodymatter\">\(XML.escapeText(labels.beginning))</a></li>"
 		}
 
 		let body = """

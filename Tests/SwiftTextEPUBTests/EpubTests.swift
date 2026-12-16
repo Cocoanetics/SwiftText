@@ -549,6 +549,8 @@ struct EpubTests {
 		// 1×1 PNG → dimensions known → SVG wrapper.
 		#expect(coverPage.contains("<svg"))
 		#expect(coverPage.contains("viewBox=\"0 0 1 1\""))
+		#expect(coverPage.contains("role=\"img\" aria-label=\"Cover: Test Book\""))
+		#expect(!coverPage.contains("doc-cover"))
 		#expect(opf.contains("<meta name=\"cover\" content=\"cover-image\"/>"))
 	}
 
