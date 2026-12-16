@@ -51,8 +51,8 @@ public enum MarkdownToHTML {
 		let document = Document(parsing: markdown, options: [.disableSmartOpts])
 		for child in document.children {
 			guard let heading = child as? Heading else { continue }
-			let visible = stripHeadingID ? MarkdownAttributes.heading(heading).heading : heading
-			let text = swiftMarkdownPlainText(of: visible).trimmingCharacters(in: .whitespacesAndNewlines)
+			let plain = stripHeadingID ? MarkdownAttributes.headingPlainText(heading) : swiftMarkdownPlainText(of: heading)
+			let text = plain.trimmingCharacters(in: .whitespacesAndNewlines)
 			if !text.isEmpty { return text }
 		}
 		return nil
@@ -64,8 +64,8 @@ public enum MarkdownToHTML {
 	public static func openingHeading(_ markdown: String, stripHeadingID: Bool = false) -> (level: Int, text: String)? {
 		let document = Document(parsing: markdown, options: [.disableSmartOpts])
 		guard let heading = document.child(at: 0) as? Heading else { return nil }
-		let visible = stripHeadingID ? MarkdownAttributes.heading(heading).heading : heading
-		let text = swiftMarkdownPlainText(of: visible).trimmingCharacters(in: .whitespacesAndNewlines)
+		let plain = stripHeadingID ? MarkdownAttributes.headingPlainText(heading) : swiftMarkdownPlainText(of: heading)
+		let text = plain.trimmingCharacters(in: .whitespacesAndNewlines)
 		return (heading.level, text)
 	}
 

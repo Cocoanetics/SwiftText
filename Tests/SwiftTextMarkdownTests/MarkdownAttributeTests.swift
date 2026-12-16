@@ -4,6 +4,16 @@ import Testing
 
 @Suite("Pandoc Markdown attributes")
 struct MarkdownAttributeTests {
+	@Test("Trailing image attributes belong to the image inside a heading")
+	func attributedHeadingImages() {
+		let source = "# ![Logo](logo.png){.logo width=100}"
+		#expect(SwiftMarkdownHTMLRenderer.convert(source) == #"<h1><img src="logo.png" alt="Logo" class="logo" width="100"></h1>"#)
+		#expect(SwiftMarkdownHTMLRenderer.convert(source, options: [.headingIDs, .xhtml]) ==
+			#"<h1 id="logo"><img src="logo.png" alt="Logo" class="logo" width="100" /></h1>"#)
+		let both = SwiftMarkdownHTMLRenderer.convert(source + " {#chapter .unlisted}", options: [.headingIDs])
+		#expect(both == #"<h1 id="chapter" class="unlisted"><img src="logo.png" alt="Logo" class="logo" width="100"></h1>"#)
+	}
+
 	@Test("Heading attributes retain formatting and produce clean, stable anchors")
 	func headings() {
 		let source = "# Copyright {.prelim .copyright}\n\n# *Thanks* again {#thanks .unlisted .unnumbered}\n\n# Copyright {.other}"

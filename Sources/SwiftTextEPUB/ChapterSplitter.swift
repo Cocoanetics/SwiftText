@@ -101,7 +101,7 @@ enum ChapterSplitter {
 					$0.0.level > level && $0.0.level <= level + tocDepth && MarkdownAttributes.heading($0.0).attributes?.isUnlisted != true
 				}
 				chapter.subentries = nest(listed.compactMap { heading, id in
-					let text = swiftMarkdownPlainText(of: MarkdownAttributes.heading(heading).heading).trimmingCharacters(in: .whitespacesAndNewlines)
+					let text = MarkdownAttributes.headingPlainText(heading).trimmingCharacters(in: .whitespacesAndNewlines)
 					return text.isEmpty ? nil : EpubTocEntry(title: text, fragment: id, level: heading.level)
 				})
 			}
@@ -144,7 +144,7 @@ enum ChapterSplitter {
 	private static func chapterTitle(from blocks: [BlockMarkup], fallback: String) -> (title: String, headingCount: Int) {
 		let leadingHeadings = blocks.prefix { $0 is Heading }.compactMap { $0 as? Heading }
 		let parts = leadingHeadings
-			.map { swiftMarkdownPlainText(of: MarkdownAttributes.heading($0).heading).trimmingCharacters(in: .whitespacesAndNewlines) }
+			.map { MarkdownAttributes.headingPlainText($0).trimmingCharacters(in: .whitespacesAndNewlines) }
 			.filter { !$0.isEmpty }
 		guard let first = parts.first else { return (fallback, 0) }
 		return isBareLabel(first) ? (parts.joined(separator: ": "), leadingHeadings.count) : (first, 1)

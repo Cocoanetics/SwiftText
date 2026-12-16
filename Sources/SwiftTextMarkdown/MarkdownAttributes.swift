@@ -72,10 +72,20 @@ public struct MarkdownAttributes: Sendable {
 	public static func heading(_ heading: Heading) -> (heading: Heading, attributes: Self?) {
 		var children = coalescingText(in: heading)
 		guard let last = children.last as? Text else { return (heading, nil) }
+		if children.count > 1, children[children.count - 2] is Image {
+			let image = imageSuffix(last.string)
+			if image.attributes != nil, image.text.allSatisfy(\.isWhitespace) { return (heading, nil) }
+		}
 		let split = splitTrailing(last.string)
 		guard split.attributes != nil else { return (heading, nil) }
 		children[children.count - 1] = Text(split.text)
 		return (heading.withUncheckedChildren(children) as? Heading ?? heading, split.attributes)
+	}
+
+	/// Visible heading text, omitting both heading and inline-image attributes.
+	public static func headingPlainText(_ heading: Heading) -> String {
+		var rewriter = AttributeRewriter(strippingAttributes: true)
+		return swiftMarkdownPlainText(of: rewriter.visit(heading) ?? heading)
 	}
 
 	/// Splits attributes immediately following an image from the remaining text.

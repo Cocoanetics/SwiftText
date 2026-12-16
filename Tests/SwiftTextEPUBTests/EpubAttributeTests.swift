@@ -3,6 +3,16 @@ import Testing
 
 @Suite("EPUB Markdown attributes")
 struct EpubAttributeTests {
+	@Test("Heading images retain their own attributes and clean chapter titles")
+	func headingImages() {
+		let files = MarkdownToEpub.makeFiles("# ![Logo](logo.png){.logo width=100}", metadata: fixedMetadata(), options: EpubOptions())
+		let chapter = string(file(files, "OEBPS/text/ch001.xhtml"))
+		#expect(chapter.contains("<title>Logo</title>"))
+		#expect(chapter.contains(#"<h1 id="logo"><img src="logo.png" alt="Logo" class="logo" width="100" /></h1>"#))
+		#expect(chapter.contains(#"<section epub:type="chapter">"#))
+		#expect(string(file(files, "OEBPS/nav.xhtml")).contains(">Logo</a>"))
+	}
+
 	@Test("Chapter classes survive on sections and headings; unlisted chapters stay in the spine")
 	func chapterAttributes() {
 		let source = """

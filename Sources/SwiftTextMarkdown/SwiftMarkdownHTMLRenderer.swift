@@ -185,7 +185,7 @@ private struct HTMLRenderer: MarkupVisitor {
 		let parsed = MarkdownAttributes.heading(heading)
 		var attributes = parsed.attributes ?? MarkdownAttributes()
 		if options.contains(.headingIDs) {
-			let plain = swiftMarkdownPlainText(of: parsed.heading).trimmingCharacters(in: .whitespacesAndNewlines)
+			let plain = MarkdownAttributes.headingPlainText(heading).trimmingCharacters(in: .whitespacesAndNewlines)
 			if let id = attributes.id { usedHeadingIDs.insert(id) } else {
 				let id = uniqueHeadingID(slug(of: plain))
 				if !id.isEmpty { attributes.id = id }
