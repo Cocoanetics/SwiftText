@@ -59,6 +59,22 @@ struct FrontMatterTests {
 		}
 	}
 
+	@Test("the series line sits between the subtitle and the author")
+	func seriesOnTitlePage() {
+		let output = FrontMatterHTML.titlePage(.init(title: "Title", subtitle: "Sub", series: "Legal English", authors: ["A. Writer"]))
+		let subtitle = output.range(of: "<p class=\"subtitle\">")
+		let series = output.range(of: "<p class=\"series\">Legal English</p>")
+		let author = output.range(of: "<p class=\"author\">")
+		#expect(subtitle != nil && series != nil && author != nil)
+		if let subtitle, let series, let author {
+			#expect(subtitle.lowerBound < series.lowerBound && series.lowerBound < author.lowerBound)
+		}
+		let ranged = FrontMatterHTML.titlePage(.init(title: "T", subtitle: nil, series: " 1844–1849 ", authors: []))
+		#expect(ranged.contains("<p class=\"series\">1844–\u{2060}1849</p>"))
+		#expect(FrontMatterHTML.css.contains(".titlepage .series"))
+		#expect(FrontMatterHTML.css.contains(".titlepage .subtitle + .author"))
+	}
+
 	@Test("numeric en-dash ranges stay together in the title and subtitle")
 	func titlePageNumericRanges() {
 		let output = FrontMatterHTML.titlePage(.init(title: "Huntířov 1844–1849 & <notes>",

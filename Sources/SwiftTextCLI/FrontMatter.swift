@@ -15,9 +15,19 @@ struct FrontMatter {
 	struct TitlePage {
 		var title: String
 		var subtitle: String?
+		/// Series name, shown between the subtitle and the author. Nil when the book isn't in a series.
+		var series: String?
 		var authors: [String]
 		/// The anchor of the body H1 the title page stands in for, so links to it still land.
 		var id: String?
+
+		init(title: String, subtitle: String? = nil, series: String? = nil, authors: [String], id: String? = nil) {
+			self.title = title
+			self.subtitle = subtitle
+			self.series = series
+			self.authors = authors
+			self.id = id
+		}
 	}
 
 	/// How the contents page shows page numbers.
@@ -280,6 +290,9 @@ enum FrontMatterHTML {
 		if let subtitle = page.subtitle, !subtitle.isEmpty {
 			html += "<p class=\"subtitle\">\(escape(keepingNumericRangesTogether(subtitle)))</p>\n"
 		}
+		if let series = page.series?.trimmingCharacters(in: .whitespacesAndNewlines), !series.isEmpty {
+			html += "<p class=\"series\">\(escape(keepingNumericRangesTogether(series)))</p>\n"
+		}
 		for author in page.authors where !author.isEmpty {
 			html += "<p class=\"author\">\(escape(author))</p>\n"
 		}
@@ -318,7 +331,11 @@ enum FrontMatterHTML {
 	static let css = """
 	.titlepage { padding-top: 6cm; text-align: center; page-break-after: always; break-after: page; }
 	.titlepage h1.title { font-size: 2.6em; border: none; margin: 0 0 0.4em; page-break-before: auto; break-before: auto; text-wrap: balance; }
-	.titlepage .subtitle { font-size: 1.4em; color: #555; margin: 0 0 2.5em; text-wrap: balance; }
+	.titlepage .subtitle { font-size: 1.4em; color: #555; margin: 0 0 0.6em; text-wrap: balance; }
+	.titlepage .series { font-size: 1.05em; letter-spacing: 0.08em; margin: 0.2em 0 2.2em; }
+	/* The subtitle's old 2.5em gap before the author. Margins collapse, so this
+	   keeps that gap when no series line sits between them. */
+	.titlepage .subtitle + .author { margin-top: 2.5em; }
 	.titlepage .author { font-size: 1.15em; margin: 0.2em 0; }
 	nav.toc { page-break-after: always; break-after: page; }
 	nav.toc .toc-title { font-size: 2em; font-weight: 600; margin: 0 0 0.8em; }

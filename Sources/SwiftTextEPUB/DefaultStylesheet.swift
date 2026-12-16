@@ -130,6 +130,13 @@ enum DefaultStylesheet {
 	  text-align: center;
 	  margin: 0 0 0.8em;
 	}
+	p.series {
+	  font-size: 1.15em;
+	  text-indent: 0;
+	  text-align: center;
+	  letter-spacing: 0.04em;
+	  margin: 0.4em 0 1.4em;
+	}
 	p.author {
 	  font-size: 1.3em;
 	  text-indent: 0;
