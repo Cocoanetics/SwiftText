@@ -26,7 +26,7 @@ struct PDFMailLocalFilesTests {
 
 		func embedsImage(_ input: URL) async throws -> Bool {
 			let output = input.deletingPathExtension().appendingPathExtension("pdf")
-			var command = try PDF.parse([input.path, "-o", output.path, "--engine", "swift"])
+			let command = try PDF.parse([input.path, "-o", output.path, "--engine", "swift"])
 			try await command.run()
 			return String(decoding: try Data(contentsOf: output), as: UTF8.self).contains("/Subtype /Image")
 		}
