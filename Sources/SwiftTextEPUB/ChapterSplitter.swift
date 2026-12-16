@@ -53,20 +53,8 @@ enum ChapterSplitter {
 	static func split(document: Document, chapterLevel: Int, tocDepth: Int = 0, titleFallback: String,
 	                  footnotes: [MarkdownFootnoteParser.Definition] = [], linkCitations: Bool = false, source: String? = nil) -> [EpubChapter] {
 		let level = max(1, min(chapterLevel, 6))
-		let blocks = document.children.compactMap { $0 as? BlockMarkup }
-
-		// Partition top-level blocks into runs, each starting at a split heading.
-		var runs: [(heading: Heading?, blocks: [BlockMarkup])] = []
-		for block in blocks {
-			if let heading = block as? Heading, heading.level == level {
-				runs.append((heading, [block]))
-			} else if runs.isEmpty {
-				// Before the first split heading: begin the front-matter run.
-				runs.append((nil, [block]))
-			} else {
-				runs[runs.count - 1].blocks.append(block)
-			}
-		}
+		let prepared = MarkdownAttributes.prepare(document)
+		let runs = partition(prepared.children.compactMap { $0 as? BlockMarkup }, level: level)
 
 		let ids = runs.indices.map { String(format: "ch%03d", $0 + 1) }
 		var citations: CitationLinks?
@@ -110,6 +98,34 @@ enum ChapterSplitter {
 		return chapters
 	}
 
+	/// Fenced divs are transparent to chapter boundaries. Split their contents
+	/// recursively and wrap each resulting fragment, so every chapter is balanced
+	/// XHTML and retains the styles of all enclosing divs. Other containers keep
+	/// their existing behavior: a heading in a list or quote starts no chapter.
+	private static func partition(_ blocks: [BlockMarkup], level: Int) -> [(heading: Heading?, blocks: [BlockMarkup])] {
+		var runs: [(heading: Heading?, blocks: [BlockMarkup])] = []
+		func append(_ block: BlockMarkup, heading: Heading?) {
+			if heading != nil || runs.isEmpty { runs.append((heading, [block])) } else { runs[runs.count - 1].blocks.append(block) }
+		}
+		for block in blocks {
+			if let directive = block as? BlockDirective, MarkdownAttributes.fencedDiv(directive) != nil, directive.childCount > 0 {
+				for part in partition(directive.children.compactMap { $0 as? BlockMarkup }, level: level) {
+					let wrapped = directive.withUncheckedChildren(part.blocks.map { $0 as Markup }) as? BlockDirective ?? directive
+					append(wrapped, heading: part.heading)
+				}
+			} else {
+				let heading = block as? Heading
+				append(block, heading: heading?.level == level ? heading : nil)
+			}
+		}
+		return runs
+	}
+
+	private static func unwrappingDivs(_ block: BlockMarkup) -> [BlockMarkup] {
+		guard let directive = block as? BlockDirective, MarkdownAttributes.fencedDiv(directive) != nil else { return [block] }
+		return directive.children.compactMap { $0 as? BlockMarkup }.flatMap(unwrappingDivs)
+	}
+
 	/// Every heading in `markup`, in document order.
 	private static func headings(in markup: Markup) -> [Heading] {
 		if let heading = markup as? Heading { return [heading] }
@@ -142,7 +158,7 @@ enum ChapterSplitter {
 	/// returns how many leading headings the title consumed, so they aren't
 	/// listed again as sub-entries.
 	private static func chapterTitle(from blocks: [BlockMarkup], fallback: String) -> (title: String, headingCount: Int) {
-		let leadingHeadings = blocks.prefix { $0 is Heading }.compactMap { $0 as? Heading }
+		let leadingHeadings = blocks.flatMap(unwrappingDivs).prefix { $0 is Heading }.compactMap { $0 as? Heading }
 		let parts = leadingHeadings
 			.map { MarkdownAttributes.headingPlainText($0).trimmingCharacters(in: .whitespacesAndNewlines) }
 			.filter { !$0.isEmpty }
