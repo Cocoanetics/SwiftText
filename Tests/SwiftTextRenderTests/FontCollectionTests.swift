@@ -64,7 +64,7 @@ struct FontCollectionTests {
 		let directorySize = 12 + 16 * (shared.count + 2)
 		var body: [UInt8] = []
 		var sharedOffsets: [(String, Int, Int)] = []
-		var cursor = headerSize + directorySize * faces.count
+		let cursor = headerSize + directorySize * faces.count
 		func place(_ bytes: [UInt8]) -> Int {
 			let offset = cursor + body.count
 			body += bytes
