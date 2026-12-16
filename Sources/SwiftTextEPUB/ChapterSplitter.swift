@@ -5,7 +5,8 @@
 //  chapter file begins at every heading of the chosen level; any content before
 //  the first such heading becomes a single front-matter section. Each chapter's
 //  body is rendered through the Markdown renderer's XHTML mode so it is
-//  well-formed XML suitable for an EPUB content document.
+//  well-formed XML suitable for an EPUB content document. Raw HTML passes
+//  through, as it does for HTML and PDF, repaired into well-formed XHTML.
 
 import Foundation
 import Markdown
@@ -185,7 +186,8 @@ enum ChapterSplitter {
 	private static func renderBody(_ blocks: [BlockMarkup], footnotes: [MarkdownFootnoteParser.Definition],
 	                               citations: (numbers: Set<Int>, files: [Int: String])?, source: String?) -> (body: String, headingIDs: [String?]) {
 		let subdocument = Document(blocks, inheritSourceRange: false)
-		let options: SwiftMarkdownHTMLRenderer.Options = citations == nil ? [.xhtml] : [.xhtml, .linkCitations]
+		let options: SwiftMarkdownHTMLRenderer.Options = citations == nil
+			? [.xhtml, .passThroughRawHTML] : [.xhtml, .passThroughRawHTML, .linkCitations]
 		guard !footnotes.isEmpty else {
 			let body = SwiftMarkdownHTMLRenderer.convert(document: subdocument, options: options.union(.headingIDs),
 			                                             citationNumbers: citations?.numbers, citationFiles: citations?.files ?? [:], source: source)
