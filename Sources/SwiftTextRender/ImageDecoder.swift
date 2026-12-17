@@ -45,6 +45,10 @@ public enum ImageDecoder {
 
 	/// Decode an image from a `data:` URI (base64 or percent-encoded).
 	public static func decode(dataURI: String) -> DecodedImage? {
+		decode(dataURI: dataURI, warningHandler: nil)
+	}
+
+	static func decode(dataURI: String, warningHandler: ((String) -> Void)?) -> DecodedImage? {
 		guard dataURI.hasPrefix("data:"), let comma = dataURI.firstIndex(of: ",") else { return nil }
 		let meta = dataURI[dataURI.index(dataURI.startIndex, offsetBy: 5) ..< comma]
 		let payload = String(dataURI[dataURI.index(after: comma)...])
@@ -56,11 +60,15 @@ public enum ImageDecoder {
 		} else {
 			bytes = Data((payload.removingPercentEncoding ?? payload).utf8)
 		}
-		return decode(bytes)
+		return decode(bytes, warningHandler: warningHandler)
 	}
 
 	/// Decode an image from raw file bytes (JPEG, PNG or SVG).
 	public static func decode(_ data: Data) -> DecodedImage? {
+		decode(data, warningHandler: nil)
+	}
+
+	static func decode(_ data: Data, warningHandler: ((String) -> Void)?) -> DecodedImage? {
 		let header = [UInt8](data.prefix(8))
 		if header.count >= 3, header[0] == 0xFF, header[1] == 0xD8, header[2] == 0xFF {
 			return decodeJPEG(data)
@@ -68,7 +76,7 @@ public enum ImageDecoder {
 		if header.count >= 8, header[0] == 0x89, header[1] == 0x50, header[2] == 0x4E, header[3] == 0x47 {
 			return decodePNG(data)
 		}
-		return SVGImage.decode(data)
+		return SVGImage.decode(data, warningHandler: warningHandler)
 	}
 
 	// MARK: - JPEG

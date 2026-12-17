@@ -520,6 +520,11 @@ extension SVGTree {
 	/// Parse SVG file bytes; `nil` if they are not a usable SVG document.
 	init?(data: Data) {
 		guard let root = SVGXML.parse(data), root.name == "svg" else { return nil }
+		self.init(root: root)
+	}
+
+	init?(root: SVGXMLElement) {
+		guard root.name == "svg" else { return nil }
 
 		var viewBox: (x: Double, y: Double, width: Double, height: Double)?
 		let box = SVGScanner.numbers(root.attributes["viewBox"] ?? "")
@@ -620,7 +625,7 @@ extension SVGTree {
 	}
 
 	/// The presentation attributes of an element, overridden by its `style`.
-	private static func properties(of element: SVGXMLElement) -> [String: String] {
+	static func properties(of element: SVGXMLElement) -> [String: String] {
 		var properties = element.attributes
 		for declaration in (element.attributes["style"] ?? "").split(separator: ";") {
 			guard let colon = declaration.firstIndex(of: ":") else { continue }

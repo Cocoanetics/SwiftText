@@ -3,8 +3,17 @@
 
 import Foundation
 import Testing
+import SwiftTextHTML
+import SwiftTextCSS
 @testable import SwiftTextRender
 @testable import SwiftTextPDFWriter
+
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
+#if canImport(PDFKit)
+import PDFKit
+#endif
 
 @Suite("SVG images")
 struct SVGImageTests {
@@ -132,6 +141,122 @@ struct SVGImageTests {
 	}
 
 	// MARK: - Rendering
+
+	@Test("Inline SVG keeps intrinsic dimensions and CSS sizing", arguments: [
+		(#"width="100" height="50""#, "", 100.0, 50.0),
+		(#"viewBox="10 20 100 50""#, "", 100.0, 50.0),
+		(#"viewBox="0 0 100 50" width="80""#, "", 80.0, 40.0),
+		(#"viewBox="0 0 100 50""#, "width: 60px", 60.0, 30.0),
+		(#"viewBox="0 0 100 50""#, "display: block; width: 60px", 60.0, 30.0)
+	])
+	func inlineSize(attributes: String, css: String, width: Double, height: Double) async throws {
+		let html = #"<svg \#(attributes) style="\#(css)"><rect width="100" height="50"/></svg>"#
+		let dom = try await DomBuilder(html: Data(html.utf8), baseURL: nil)
+		let styled = StyledElement.build(domElement: try #require(dom.root), resolver: StyleResolver())
+		let root = try #require(BoxTreeBuilder.build(from: styled) as? BlockBox)
+		_ = LayoutEngine(fonts: FontBook()).layout(root: root, contentWidth: 400, originX: 0, originY: 0)
+		func sizes(in box: BlockBox) -> [(Double, Double)] {
+			if let image = box.image {
+				#expect(image.pdfStream != nil)
+				return [(box.width, box.height)]
+			}
+			let inlineSizes = box.lines.flatMap(\.fragments).compactMap { fragment -> (Double, Double)? in
+				guard case .image(let image, let metrics, _) = fragment.inlineControl else { return nil }
+				#expect(image.pdfStream != nil)
+				return (metrics.contentWidth, metrics.contentHeight)
+			}
+			return inlineSizes + box.children.compactMap { $0 as? BlockBox }.flatMap { sizes(in: $0) }
+		}
+		let size = try #require(sizes(in: root).first)
+		#expect(size.0 == width)
+		#expect(size.1 == height)
+	}
+
+	@Test("Unsupported SVG elements and paints warn while supported shapes render", arguments: [false, true])
+	func unsupportedFeatures(referenced: Bool) async throws {
+		let svg = ##"<svg width="100" height="100"><text>Unsupported text</text><rect width="100" height="100" fill="#d00000" filter="url(#blur)"/><circle r="5" fill="url(#gradient)"/></svg>"##
+		let html = referenced ? #"<img src="data:image/svg+xml;base64,\#(Data(svg.utf8).base64EncodedString())">"# : svg
+		var warnings: [String] = []
+		let pdf = try await HTMLRenderer.renderPDF(html: html, warningHandler: { warnings.append($0) })
+		#expect(warnings.contains { $0.contains("<text>") })
+		#expect(warnings.contains { $0.contains("'filter'") })
+		#expect(warnings.contains { $0.contains("paint server 'fill'") })
+		#if canImport(CoreGraphics)
+		let square = try redBounds(in: pdf)
+		#expect(square.width == 75 && square.height == 75)
+		#endif
+	}
+
+	@Test("An unusable inline SVG warns and draws a placeholder")
+	func invalidInlineSVG() async throws {
+		var warnings: [String] = []
+		let pdf = try await HTMLRenderer.renderPDF(html: #"<svg width="0" height="100"><path d="M0 0H100V100Z"/></svg>"#,
+		                                          options: RenderOptions(compressStreams: false),
+		                                          warningHandler: { warnings.append($0) })
+		#expect(warnings.contains { $0.contains("inline <svg> could not be decoded") })
+		#expect(pdf.range(of: Data("0.9 0.9 0.9 rg".utf8)) != nil)
+	}
+
+	#if canImport(CoreGraphics)
+	@Test("Issue 295: the Markdown's inline SVG paints a 100 CSS pixel red square", arguments: [
+		(#"width="100" height="100" viewBox="0 0 100 100""#, "M0 0H100V100H0Z"),
+		(#"width="100" height="100""#, "M0 0H100V100H0Z"),
+		(#"viewBox="10 20 100 100""#, "M10 20H110V120H10Z"),
+		(#"width="100" viewBox="0 0 100 50" preserveAspectRatio="none" height="100""#, "M0 0H100V50H0Z")
+	])
+	func inlineMarkdownPixels(attributes: String, path: String) async throws {
+		let markdown = """
+		# Synthetic SVG check
+
+		Before the image.
+
+		<svg xmlns="http://www.w3.org/2000/svg" \(attributes)><path fill="#d00000" d="\(path)"/></svg>
+
+		After the image.
+		"""
+		var warnings: [String] = []
+		let pdf = try await HTMLRenderer.renderPDF(html: MarkdownToHTML.convert(markdown, options: [.passThroughRawHTML]),
+		                                          warningHandler: { warnings.append($0) })
+		#expect(warnings.isEmpty)
+		let square = try redBounds(in: pdf)
+		// PDF points are 3/4 of a CSS pixel. Fractional positioning and edge
+		// antialiasing can exclude one row. The interior must be solid red.
+		#expect(abs(square.width - 75) <= 1)
+		#expect(abs(square.height - 75) <= 1)
+		#expect(square.count == square.width * square.height)
+		#if canImport(PDFKit)
+		let page = try #require(PDFDocument(data: pdf)?.page(at: 0))
+		#expect(page.string?.contains("Before the image.") == true)
+		#expect(page.string?.contains("After the image.") == true)
+		#endif
+	}
+
+	private func redBounds(in data: Data) throws -> (width: Int, height: Int, count: Int) {
+		let provider = try #require(CGDataProvider(data: data as CFData))
+		let page = try #require(CGPDFDocument(provider)?.page(at: 1))
+		let bounds = page.getBoxRect(.mediaBox)
+		let width = Int(ceil(bounds.width)), height = Int(ceil(bounds.height))
+		let context = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+		                                    bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+		                                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+		context.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+		context.fill(bounds)
+		context.drawPDFPage(page)
+		let pixels = try #require(context.data).assumingMemoryBound(to: UInt8.self)
+		var minX = width, minY = height, maxX = -1, maxY = -1, count = 0
+		for y in 0 ..< height {
+			for x in 0 ..< width {
+				let offset = y * context.bytesPerRow + x * 4
+				if pixels[offset] > 150, pixels[offset + 1] < 30, pixels[offset + 2] < 30 {
+					minX = min(minX, x); maxX = max(maxX, x)
+					minY = min(minY, y); maxY = max(maxY, y)
+					count += 1
+				}
+			}
+		}
+		return (maxX - minX + 1, maxY - minY + 1, count)
+	}
+	#endif
 
 	@Test("An <img> SVG renders as a vector Form XObject, not a placeholder")
 	func rendersVector() async throws {

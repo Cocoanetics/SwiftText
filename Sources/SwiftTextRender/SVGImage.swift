@@ -18,8 +18,18 @@ enum SVGImage {
 	}
 
 	/// Decode SVG file bytes into a vector image, or `nil` if they are not a usable SVG.
-	static func decode(_ data: Data) -> DecodedImage? {
-		guard looksLikeSVG(data), let tree = SVGTree(data: data) else { return nil }
+	static func decode(_ data: Data, warningHandler: ((String) -> Void)? = nil) -> DecodedImage? {
+		guard looksLikeSVG(data), let root = SVGXML.parse(data) else { return nil }
+		return decode(root, warningHandler: warningHandler)
+	}
+
+	static func decode(_ root: SVGXMLElement, warningHandler: ((String) -> Void)?) -> DecodedImage? {
+		guard let tree = SVGTree(root: root) else { return nil }
+		if let warningHandler {
+			for feature in unsupportedFeatures(in: root).sorted() {
+				warningHandler("SVG feature \(feature) is unsupported by the swift PDF engine; rendering supported content only")
+			}
+		}
 		let width = max(1, Int(tree.width.rounded()))
 		let height = max(1, Int(tree.height.rounded()))
 		let scope = Scope()
@@ -31,6 +41,36 @@ enum SVGImage {
 		scope.content.popState()
 		let form = scope.form(bbox: [0, 0, 1, 1], isolated: false)
 		return DecodedImage(width: width, height: height, pdfStream: form, dependencies: scope.allForms, link: scope.link)
+	}
+
+	/// Report omitted elements and presentation features once per image. Keep
+	/// drawing the supported paths even when another part needs a fuller engine.
+	private static func unsupportedFeatures(in root: SVGXMLElement) -> Set<String> {
+		let elements: Set<String> = ["svg", "g", "a", "rect", "circle", "ellipse", "line", "polyline", "polygon", "path", "defs", "title", "desc", "metadata"]
+		let attributes: Set<String> = [
+			"width", "height", "viewBox", "preserveAspectRatio", "xmlns", "id", "class", "style", "role",
+			"x", "y", "cx", "cy", "r", "rx", "ry", "x1", "y1", "x2", "y2", "points", "d",
+			"transform", "display", "visibility", "opacity", "color", "fill", "fill-opacity", "fill-rule",
+			"stroke", "stroke-opacity", "stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit",
+			"stroke-dasharray", "stroke-dashoffset", "href"
+		]
+		var features: Set<String> = []
+		func visit(_ node: SVGXMLElement, depth: Int) {
+			guard depth < SVGXML.maxDepth else { return }
+			if !elements.contains(node.name) { features.insert("<\(node.name)>") }
+			if ["title", "desc", "metadata"].contains(node.name) { return }
+			if node.name == "svg", depth > 0 { features.insert("nested <svg> viewport") }
+			let properties = SVGTree.properties(of: node)
+			for (key, value) in properties {
+				if !attributes.contains(key), !key.hasPrefix("aria-"), !key.hasPrefix("data-") {
+					features.insert("'\(key)'")
+				}
+				if ["fill", "stroke"].contains(key), value.contains("url(") { features.insert("paint server '\(key)'") }
+			}
+			for child in node.children { visit(child, depth: depth + 1) }
+		}
+		visit(root, depth: 0)
+		return features
 	}
 
 	/// One content stream with the resources it uses. A group with opacity gets a
