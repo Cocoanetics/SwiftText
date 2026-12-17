@@ -584,13 +584,13 @@ struct Render: AsyncParsableCommand {
 			browser.frameSize = pageSize(userCSS: userCSS)
 			browser.preserveFrameHeight = true
 			await browser.waitForLoadCompletion()
-			return try await decoratedPDF(from: browser, title: title, authors: authors, userCSS: userCSS)
+			return try await decoratedPDF(from: browser, title: title, authors: authors, userCSS: userCSS, warningHandler: warningHandler)
 		} else {
 			let browser = WebKitBrowser(htmlString: html, baseURL: nil)
 			browser.frameSize = pageSize(userCSS: userCSS)
 			browser.preserveFrameHeight = true
 			await browser.waitForLoadCompletion()
-			return try await decoratedPDF(from: browser, title: title, authors: authors, userCSS: userCSS)
+			return try await decoratedPDF(from: browser, title: title, authors: authors, userCSS: userCSS, warningHandler: warningHandler)
 		}
 		#else
 		throw ValidationError("The webkit engine is only available on macOS; use --engine swift.")
@@ -599,7 +599,8 @@ struct Render: AsyncParsableCommand {
 
 	#if os(macOS)
 	@MainActor
-	private func decoratedPDF(from browser: WebKitBrowser, title: String, authors: [String], userCSS: String?) async throws -> PDFOutput {
+	private func decoratedPDF(from browser: WebKitBrowser, title: String, authors: [String], userCSS: String?,
+	                          warningHandler: (@Sendable (String) -> Void)?) async throws -> PDFOutput {
 		let size = pageSize(userCSS: userCSS)
 		browser.pageSideMargins = userCSS.flatMap { PageSizeRule.sideMargins(in: $0) }
 		let preparation = try await browser.preparePageFurniture(paperSize: size, footer: pageNumbers,
@@ -610,16 +611,17 @@ struct Render: AsyncParsableCommand {
 		var namedPages: WebKitNamedPages?
 		if let userCSS {
 			let paper = paper.pointSize
-			let found = WebKitNamedPages(css: userCSS, fallback: (paper.width, paper.height),
-			                             minimumVerticalMargin: pageNumbers || runningHeads ? 48 : 0)
+			let found = WebKitNamedPages(css: userCSS, fallback: (paper.width, paper.height))
 			if !found.isEmpty { namedPages = found }
 		}
 		let exported = try await browser.exportPaginatedPDFDataWithBlankPages(paperSize: size, namedPages: namedPages)
 		let titleSection = preparation.titleStart.map { ($0, preparation.titleEnd) }
 		let data = try PDFPageFurniture.add(to: exported.data, pageNumbers: pageNumbers, title: runningHeads ? title : nil,
+		                                    margins: browser.printedPageMargins,
 		                                    mirrored: mirroredHeads, numberFromChapter: numberFromChapter,
 		                                    headings: preparation.headings, titleSection: titleSection,
-		                                    outline: PDFOutlineBuilder.entries(for: headings, in: exported.data), blankPages: exported.blankPages)
+		                                    outline: PDFOutlineBuilder.entries(for: headings, in: exported.data), blankPages: exported.blankPages,
+		                                    warningHandler: warningHandler)
 			.settingPDFMetadata(title: title, authors: authors, language: language, date: PDFReproducibility.date(deterministic: deterministic))
 		return (data, exported.anchorPages, 0)
 	}

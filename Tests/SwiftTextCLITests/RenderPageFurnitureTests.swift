@@ -283,7 +283,7 @@ struct RenderPageFurnitureTests {
 		#expect(text(on: try #require(plain.page(at: 0)), from: 0, to: 0.08).isEmpty)
 	}
 
-	@Test("small authored margins leave furniture clear of page footnotes and preserve links", .timeLimit(.minutes(1)))
+	@Test("zero authored margins omit furniture, retain page footnotes, and preserve links", .timeLimit(.minutes(1)))
 	func smallMarginsAndLinks() async throws {
 		let markdown = """
 		# Kapitel 1
@@ -300,9 +300,9 @@ struct RenderPageFurnitureTests {
 		                                css: "@page { margin: 0; }")
 		#expect(document.pageCount == 2)
 		let first = try #require(document.page(at: 0))
-		#expect(text(on: first, from: 0, to: 0.08) == "1")
-		#expect(text(on: first, from: 0.08, to: 0.92).contains("Eine Fußnote"))
-		#expect(text(on: first, from: 0.92, to: 1).contains("Ein Buch"))
+		#expect(text(on: first, from: 0, to: 0.08) == "[1]: Eine Fußnote am Seitenende.")
+		#expect(text(on: first, from: 0.92, to: 1) == "Kapitel 1")
+		#expect(document.findString("Ein Buch", withOptions: []).isEmpty, "a header must not enlarge the zero top margin")
 		#expect(first.annotations.contains { $0.url?.host == "example.com" })
 		let internalLink = try #require(first.annotations.compactMap { $0.action as? PDFActionGoTo }.first)
 		#expect(internalLink.destination.page === document.page(at: 1))
@@ -342,26 +342,33 @@ struct RenderPageFurnitureTests {
 		        "calc() must be resolved by WebKit instead of replaced with 48pt")
 	}
 
-	@Test("qualified and variable page margins remain scoped in the supplemental stylesheet", .timeLimit(.minutes(1)))
+	@Test("qualified and variable page margins remain scoped without reserving furniture space", .timeLimit(.minutes(1)))
 	func qualifiedMargins() async throws {
 		let html = """
 		<html><head><style>
 		:root { --page-margin: 5cm; }
 		@page { margin: 2cm; }
+		@page { margin-top: calc(var(--page-margin) - 3cm); margin-bottom: 10mm !important; }
 		@page :first { margin-top: 0; }
 		@page :left { margin-top: 4cm; }
 		@page named:right { margin-top: var(--page-margin); }
+		@media screen { @page { margin: 9cm !important; } }
+		@media print { @page { margin-bottom: 20mm; } }
+		@supports (not-a-real-property: nope) { @page { margin: 9cm !important; } }
 		</style></head><body><h1>Chapter</h1></body></html>
 		"""
 		let browser = WebKitBrowser(htmlString: html)
 		await browser.waitForLoadCompletion()
 		let preparation = try await browser.preparePageFurniture(paperSize: CGSize(width: 595.28, height: 841.89),
 		                                                         footer: true, header: true, headingLevel: 1)
-		let stylesheet = preparation.stylesheet
-		#expect(stylesheet.contains("@page :first {margin-top:max(48pt, 0px) !important;"))
-		#expect(stylesheet.contains("@page :left {margin-top:max(48pt, 4cm) !important;"))
-		#expect(stylesheet.contains("@page named:right {margin-top:max(48pt, var(--page-margin)) !important;"))
-		#expect(!stylesheet.contains("@page  {margin-top:max(48pt, 4cm)"), "qualified margins must not become document-wide")
+		try #require(preparation.margins.count == 3)
+		#expect(preparation.margins[0].top == 0)
+		#expect(abs(preparation.margins[1].top - 4 * 72 / 2.54) < 0.1)
+		#expect(abs(preparation.margins[2].top - 2 * 72 / 2.54) < 0.1,
+		        "named margins must not become document-wide")
+		for margin in preparation.margins {
+			#expect(abs(margin.bottom - 72 / 2.54) < 0.1, "importance and print-media filtering must be preserved")
+		}
 	}
 
 	@Test("webkit: a block with page: wide forms one landscape run, the rest stay portrait", .timeLimit(.minutes(2)))
@@ -456,6 +463,78 @@ struct RenderPageFurnitureTests {
 		}
 		let right = try leftEdge(0), left = try leftEdge(1)
 		#expect(abs((right - left) / 72 * 25.4 - 5) < 1.5, "inside margin should be 5 mm wider on the recto, got \(right) vs \(left)")
+	}
+
+	@Test("webkit: header bands match the printed vertical content box", .timeLimit(.minutes(2)), arguments: [false, true])
+	func webkitVerticalFurnitureBands(blankPages: Bool) async throws {
+		let markdown = "<p class=\"marker\">FIRST-MARKER</p>\n\n<p class=\"marker\">SECOND-MARKER</p>\n\n<p class=\"marker\">THIRD-MARKER</p>"
+		let css = """
+		@page { margin: 20mm; }
+		@page :first { margin-top: 10mm; margin-bottom: 12mm; }
+		@page :left { margin-top: 40mm; margin-bottom: 30mm; }
+		@page :right { margin-top: 25mm; margin-bottom: 15mm; }
+		p.marker { margin: 0; font: 12pt Helvetica; line-height: 1; break-before: \(blankPages ? "right" : "page"); }
+		"""
+		let document = try await render(markdown, arguments: ["--running-heads"], css: css)
+		try #require(document.pageCount == (blankPages ? 5 : 3))
+		for marker in ["FIRST-MARKER", "SECOND-MARKER", "THIRD-MARKER"] {
+			let body = try #require(document.findString(marker, withOptions: []).first)
+			let page = try #require(body.pages.first)
+			let header = try #require(document.findString("Ein Buch", withOptions: []).first { $0.pages.contains(page) })
+			let bodyTop = body.bounds(for: page).maxY
+			let headerBottom = header.bounds(for: page).minY
+			#expect(headerBottom > bodyTop, "\(marker): header bottom \(headerBottom) overprints body top \(bodyTop)")
+			let top = page.bounds(for: .mediaBox).maxY - bodyTop
+			#expect(abs(top - 10 * 72 / 25.4) < 4, "\(marker): printed top inset \(top)")
+			let number = try #require(page.selection(for: CGRect(x: 0, y: 0, width: page.bounds(for: .mediaBox).width, height: 12 * 72 / 25.4)))
+			#expect(number.string == String(document.index(for: page) + 1), "the footer must use the first page's bottom band on every page")
+		}
+	}
+
+	@Test("webkit: furniture follows authored side margins after page shifts", .timeLimit(.minutes(2)),
+	      arguments: [false, true], [false, true])
+	func webkitFurnitureSideMargins(namedRun: Bool, mirrored: Bool) async throws {
+		// A leading named page makes the following unnamed run start on a verso,
+		// so its local page indices cannot be used for the furniture margins.
+		let prefix = namedRun ? "<div class=\"wide\">\n\nNamed content.\n\n</div>\n\n" : ""
+		let markdown = prefix + "# Eins\n\nFirst body.\n\n# Zwei\n\nSecond body.\n\n# Drei\n\nThird body.\n"
+		let css = """
+		@page { margin: 20mm; }
+		@page :right { margin-left: 30mm; margin-right: 10mm; }
+		@page :left { margin-left: 10mm; margin-right: 30mm; }
+		@page :first { margin-left: 25mm; margin-right: 15mm; }
+		@page wide { size: A4 landscape; margin: 20mm 13mm 20mm 9mm; }
+		.wide { page: wide; }
+		"""
+		let arguments = ["--running-heads"] + (mirrored ? ["--mirrored-heads"] : [])
+		let document = try await render(markdown, arguments: arguments, css: css)
+		try #require(document.pageCount == (namedRun ? 4 : 3))
+		let mm = 72.0 / 25.4
+		for index in 0..<document.pageCount {
+			let page = try #require(document.page(at: index))
+			let bounds = page.bounds(for: .mediaBox)
+			let isNamed = namedRun && index == 0
+			let isLeft = !index.isMultiple(of: 2)
+			let sides: (left: Double, right: Double) = isNamed ? (9, 13) : (index == 0 ? (25, 15) : (isLeft ? (10, 30) : (30, 10)))
+			let footer = try #require(page.selection(for: CGRect(x: 0, y: 0, width: bounds.width, height: 20 * mm)))
+			#expect(footer.string == String(index + 1))
+			let number = footer.bounds(for: page)
+			if mirrored {
+				let edge = isLeft ? number.minX : number.maxX
+				let expected = isLeft ? sides.left * mm : bounds.maxX - sides.right * mm
+				#expect(abs(edge - expected) < 2, "page \(index + 1): mirrored footer missed the authored outside edge")
+			} else {
+				let center = (bounds.minX + sides.left * mm + bounds.maxX - sides.right * mm) / 2
+				#expect(abs(number.midX - center) < 2, "page \(index + 1): footer is not centered in the authored content box")
+				if !isNamed {
+					let header = try #require(page.selection(for: CGRect(x: 0, y: bounds.maxY - 20 * mm, width: bounds.width, height: 20 * mm)))
+					#expect(header.string?.contains("Ein Buch") == true)
+					let ink = header.bounds(for: page)
+					#expect(abs(ink.minX - sides.left * mm) < 2, "page \(index + 1): title missed the authored left margin")
+					#expect(abs(ink.maxX - (bounds.maxX - sides.right * mm)) < 2, "page \(index + 1): chapter missed the authored right margin")
+				}
+			}
+		}
 	}
 
 	@Test("webkit: page-foot notes fit their page with :left/:right margins", .timeLimit(.minutes(3)))
