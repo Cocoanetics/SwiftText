@@ -77,6 +77,22 @@ struct StyleRunLineBreakTests {
 		#expect(try await lineTexts(html) == [[Self.filler], ["call()", "."]])
 	}
 
+	/// Min-content sizing breaks where layout does: a column sized to its
+	/// narrowest content still holds the word with its mark.
+	@Test("A table column holds the word and the mark after its emphasis")
+	func minContentKeepsPunctuationWithEmphasis() async throws {
+		let html = """
+		<table><tr><td><strong>clause</strong>.</td>
+		<td>Several ordinary words create a wide preferred column</td></tr></table>
+		"""
+		let css = ["table { max-width: 100%; } td { padding: 0; font-family: Courier; font-size: 16px; }"]
+		let root = try await layoutTree(html, css: css, contentWidth: 200)
+		let cell = try #require(firstBlock(in: root) { $0.element?.localName == "td" })
+		#expect(cell.lines.map { $0.fragments.map(\.text).joined() } == ["clause."])
+		let rightEdge = cell.lines.flatMap(\.fragments).map { $0.x + $0.width }.max() ?? cell.x
+		#expect(rightEdge <= cell.x + cell.width + 0.01)
+	}
+
 	// MARK: - Helpers
 
 	/// The text of each line of the first paragraph, split where the line
