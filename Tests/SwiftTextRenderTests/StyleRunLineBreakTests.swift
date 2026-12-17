@@ -93,6 +93,25 @@ struct StyleRunLineBreakTests {
 		#expect(rightEdge <= cell.x + cell.width + 0.01)
 	}
 
+	/// `word-break: break-all` and `overflow-wrap: anywhere` let min-content
+	/// sizing break between any two characters, also where the style changes.
+	/// An inline box's edges keep to its text there: the start edge moves to
+	/// the next line with it, the end edge stays on the line it ends.
+	@Test("Breaking anywhere counts every character for min-content, also where the style changes", arguments: [
+		("word-break: break-all", "a<strong>b</strong>c", 0.0),
+		("overflow-wrap: anywhere", "a<strong>b</strong>c", 0.0),
+		("word-break: break-all", "a<strong style=\"padding: 0 2px\">b</strong>c", 4.0)
+	])
+	func minContentBreaksAnywhereAcrossStyles(_ testCase: (rule: String, html: String, edges: Double)) async throws {
+		let root = try await layoutTree("<p style=\"\(testCase.rule)\">\(testCase.html)</p>", css: [Self.css], contentWidth: 600)
+		let paragraph = try #require(firstBlock(in: root) { $0.element?.localName == "p" })
+		let fonts = FontBook()
+		// In Courier every character is as wide as any other.
+		let character = fonts.font(for: paragraph.style).width(of: "b", size: paragraph.style.fontSize)
+		let width = LayoutEngine(fonts: fonts).minContentWidth(of: paragraph)
+		#expect(abs(width - (character + testCase.edges)) < 0.01)
+	}
+
 	// MARK: - Helpers
 
 	/// The text of each line of the first paragraph, split where the line

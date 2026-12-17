@@ -945,9 +945,9 @@ public final class LayoutEngine {
 	}
 
 	/// The widths a word group breaks into for its min-content size: where its
-	/// joined text may break (see `WordGroupBreaks`), a line ending at a soft
-	/// hyphen taking the hyphen too, and between any two characters of a word
-	/// under `word-break: break-all` or `overflow-wrap: anywhere`.
+	/// joined text may break, and between any two characters before text under
+	/// `word-break: break-all` or `overflow-wrap: anywhere` (see
+	/// `WordGroupBreaks`). A line ending at a soft hyphen takes the hyphen too.
 	private func minContentSegments(of group: ArraySlice<InlineToken>) -> [Double] {
 		let parts: [WordGroupPart] = group.compactMap { token in
 			switch token {
@@ -956,14 +956,8 @@ public final class LayoutEngine {
 			default: return nil
 			}
 		}
-		let cut = WordGroupBreaks(parts, hyphenating: false)
-		var breaks = cut.breaks
-		for (index, unit) in cut.units.enumerated() where index > 0 && cut.units[index - 1].part == unit.part {
-			guard case .word(let word) = parts[unit.part], word.style.whiteSpace.wraps,
-			      word.style.wordBreak == .breakAll || word.style.overflowWrap == .anywhere else { continue }
-			breaks.insert(index)
-		}
-		let boundaries = breaks.sorted() + [cut.units.count]
+		let cut = WordGroupBreaks(parts, hyphenating: false, breakingAnywhere: true)
+		let boundaries = cut.breaks.sorted() + [cut.units.count]
 		return zip([0] + boundaries.dropLast(), boundaries).map { start, end in
 			let width = cut.units[start ..< end].reduce(0) { $0 + $1.width }
 			guard let part = cut.hyphenBreaks[end], case .word(let word) = parts[part] else { return width }

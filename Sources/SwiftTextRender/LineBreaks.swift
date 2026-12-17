@@ -136,13 +136,16 @@ extension LayoutEngine {
 		/// the group's joined text, at soft hyphens, and at hyphenation points
 		/// when `hyphenating`. The text after a break decides whether the line
 		/// may end there: it must wrap, and `word-break: break-all` leaves it
-		/// only emergency breaks.
+		/// only emergency breaks. With `breakingAnywhere`, as min-content sizing
+		/// counts them, a line also ends between any two characters before text
+		/// under `word-break: break-all` or `overflow-wrap: anywhere`, wherever
+		/// the style changes.
 		let breaks: Set<Int>
 		/// The breaks that end the line with an added hyphen, each with the part
 		/// whose word the hyphen ends and takes its style from.
 		let hyphenBreaks: [Int: Int]
 
-		init(_ parts: [WordGroupPart], hyphenating: Bool) {
+		init(_ parts: [WordGroupPart], hyphenating: Bool, breakingAnywhere: Bool = false) {
 			var units: [Unit] = []
 			// The units that carry text, and where each part's text starts among them.
 			var textUnits: [Int] = []
@@ -212,9 +215,13 @@ extension LayoutEngine {
 
 			var breaks = Set<Int>()
 			var hyphenBreaks: [Int: Int] = [:]
-			for offset in soft.union(hyphens).subtracting(joined) where offset > 0 && offset < textUnits.count {
-				guard let after = word(atText: offset), after.style.whiteSpace.wraps,
-				      after.style.wordBreak != .breakAll else { continue }
+			for offset in textUnits.indices.dropFirst() {
+				guard let after = word(atText: offset), after.style.whiteSpace.wraps else { continue }
+				let opportunity = after.style.wordBreak != .breakAll && !joined.contains(offset)
+					&& (soft.contains(offset) || hyphens.contains(offset))
+				let anywhere = breakingAnywhere
+					&& (after.style.wordBreak == .breakAll || after.style.overflowWrap == .anywhere)
+				guard opportunity || anywhere else { continue }
 				// The line keeps the end edges after its text and leaves start edges
 				// to the next line, with the text they open.
 				var position = textUnits[offset - 1] + 1
@@ -222,7 +229,7 @@ extension LayoutEngine {
 					position += 1
 				}
 				breaks.insert(position)
-				if hyphens.contains(offset) { hyphenBreaks[position] = units[textUnits[offset - 1]].part }
+				if !anywhere, hyphens.contains(offset) { hyphenBreaks[position] = units[textUnits[offset - 1]].part }
 			}
 			self.units = units
 			self.breaks = breaks
