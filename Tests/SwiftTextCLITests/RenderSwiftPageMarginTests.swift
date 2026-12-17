@@ -14,7 +14,7 @@ import Testing
 struct RenderSwiftPageMarginTests {
 
 	@Test("Page furniture preserves the requested content box", .timeLimit(.minutes(2)),
-	      arguments: ["10mm", "12mm 10mm", "25mm", "0mm"], [[], ["--running-heads"], ["--no-page-numbers"]])
+	      arguments: ["10mm", "12mm 10mm", "25mm", "0mm", "1mm"], [[], ["--running-heads"], ["--no-page-numbers"]])
 	func contentBox(margin: String, arguments: [String]) async throws {
 		let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
 		try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -51,7 +51,10 @@ struct RenderSwiftPageMarginTests {
 		#expect(abs(bounds.maxX - box.maxX - horizontal) < 0.01)
 		#expect(abs(bounds.maxY - box.maxY - vertical) < 0.01)
 		#expect(abs(box.minY - vertical) < 0.01)
-		if !arguments.contains("--no-page-numbers"), vertical > 0 {
+		if vertical < 3 {
+			#expect((page.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+			        "furniture that cannot fit must be omitted, not drawn partly outside the page")
+		} else if !arguments.contains("--no-page-numbers") {
 			#expect(page.string?.contains("1") == true, "the footer number is still rendered")
 		}
 	}

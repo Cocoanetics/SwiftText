@@ -481,6 +481,12 @@ public final class Painter {
 		let contentWidth = geometry.pageWidthPx - geometry.margins.horizontal
 		for box in boxes {
 			let font = fonts.font(for: box.style)
+			let ascent = font.ascent(size: box.style.fontSize)
+			let descent = font.descent(size: box.style.fontSize)
+			let stripHeight = box.area.isTop ? geometry.margins.top : geometry.margins.bottom
+			// Preserve authored margins. Omit furniture that cannot fit rather
+			// than clipping it at the page edge or painting it over body content.
+			guard stripHeight > 0, ascent + descent <= stripHeight else { continue }
 			let resource = builder.resourceName(for: font)
 			// Boxes sharing an edge each get their own region, so long text is
 			// truncated instead of running into its neighbour.
@@ -496,8 +502,6 @@ public final class Painter {
 				text += "…"
 			}
 			let textWidth = font.width(of: text, size: box.style.fontSize)
-			let ascent = font.ascent(size: box.style.fontSize)
-			let descent = font.descent(size: box.style.fontSize)
 
 			let extra = max(0, contentWidth - textWidth)
 			let rtl = box.style.direction == .rtl
@@ -513,7 +517,6 @@ public final class Painter {
 
 			// Center the text vertically within its margin strip (top strip is
 			// [0, top margin]; bottom strip is [pageHeightPx - bottom margin, pageHeightPx]).
-			let stripHeight = box.area.isTop ? geometry.margins.top : geometry.margins.bottom
 			let stripTop = box.area.isTop ? 0 : geometry.pageHeightPx - stripHeight
 			let baselineY = stripTop + (stripHeight + ascent - descent) / 2
 
