@@ -48,8 +48,14 @@ enum SVGImage {
 		if tree.width == 0 || tree.height == 0 {
 			return DecodedImage(width: 0, height: 0, pdfStream: Scope().form(bbox: [0, 0, 1, 1], isolated: false))
 		}
-		let width = max(1, Int(tree.width.rounded()))
-		let height = max(1, Int(tree.height.rounded()))
+		// Only intrinsic-size metadata needs integers. Match the HTML dimension
+		// hint limit, while retaining exact Double sizes for the vector transform.
+		func dimension(_ value: Double) -> Int {
+			guard value.isFinite else { return 100_000 }
+			return max(1, Int(min(100_000, max(0, value.rounded()))))
+		}
+		let width = dimension(tree.width)
+		let height = dimension(tree.height)
 		let scope = Scope()
 		// User space (y down) → viewport (the exact, unrounded size) → unit square (y up).
 		let matrix = tree.viewBoxTransform.then(SVGMatrix(a: 1 / tree.width, d: -1 / tree.height, f: 1))

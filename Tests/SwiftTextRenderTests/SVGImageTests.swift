@@ -142,6 +142,31 @@ struct SVGImageTests {
 
 	// MARK: - Rendering
 
+	@Test("Oversized SVG attributes and viewBox dimensions use bounded metadata", arguments: [
+		#"width="1e19" height="10""#, #"viewBox="0 0 1e19 1""#,
+		#"width="9223372036854775808" height="10""#, #"width="1e308" height="10""#
+	])
+	func oversizedDimensions(attributes: String) async throws {
+		let svg = #"<svg \#(attributes)><path d="M0 0H10V10H0Z"/></svg>"#
+		let image = try #require(ImageDecoder.decode(Data(svg.utf8)))
+		#expect(image.width == 100_000)
+		#expect(image.pdfStream != nil)
+		let pdf = try await HTMLRenderer.renderPDF(html: svg)
+		#expect(pdf.starts(with: Data("%PDF".utf8)))
+	}
+
+	@Test("CSS viewport sizes beyond Int.max cannot trap SVG painting")
+	func oversizedCSSViewport() async throws {
+		let pdf = try await HTMLRenderer.renderPDF(html: """
+		<svg viewBox="0 0 10 10" style="width:1e19px;height:10px"><path d="M0 0H10V10H0Z"/></svg>
+		""")
+		#expect(pdf.starts(with: Data("%PDF".utf8)))
+		let tree = try #require(SVGTree(data: Data(#"<svg viewBox="0 0 10 10"/>"#.utf8)))
+		#expect(SVGImage.render(tree, viewport: (1e19, 10)).width == 100_000)
+		#expect(SVGImage.render(tree, viewport: (10, 1e19)).height == 100_000)
+		#expect(ImageDecoder.decode(Data(#"<svg width="1e308in" height="10"/>"#.utf8)) == nil)
+	}
+
 	@Test("SVG metadata and inline box CSS do not produce unsupported warnings", arguments: [false, true])
 	func harmlessSVGFeatures(referenced: Bool) async throws {
 		let svg = """

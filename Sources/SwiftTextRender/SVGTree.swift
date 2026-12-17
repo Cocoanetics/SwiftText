@@ -543,6 +543,7 @@ extension SVGTree {
 			if height == nil { height = viewBox.height }
 		}
 		let finalWidth = width ?? 300, finalHeight = height ?? 150
+		guard finalWidth.isFinite, finalHeight.isFinite else { return nil }
 		self.width = finalWidth
 		self.height = finalHeight
 		self.viewBox = viewBox ?? (0, 0, finalWidth, finalHeight)
