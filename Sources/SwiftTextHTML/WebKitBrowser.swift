@@ -11,16 +11,6 @@ import AppKit
 import Foundation
 import WebKit
 
-/// A heading's text and its occurrence in document order, used to locate its
-/// printed page without estimating WebKit's fragmentation offsets.
-package struct PDFChapterHeading: Decodable {
-	package let title: String
-	package let searchText: String
-	package let occurrence: Int
-	/// A part heading (`{.part}`): its page carries no running head.
-	package let isPart: Bool
-}
-
 package struct PDFPageFurniturePreparation: Decodable {
 	package let headings: [PDFChapterHeading]
 	package let stylesheet: String

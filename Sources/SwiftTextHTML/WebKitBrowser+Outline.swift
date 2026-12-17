@@ -3,6 +3,16 @@ import Foundation
 import SwiftTextMarkdown
 import WebKit
 
+/// A heading's text and its occurrence in document order, used to locate its
+/// printed page without estimating WebKit's fragmentation offsets.
+package struct PDFChapterHeading: Decodable {
+	package let title: String
+	package let searchText: String
+	package let occurrence: Int
+	/// A part heading (`{.part}`): its page carries no running head.
+	package let isPart: Bool
+}
+
 /// A heading for the PDF outline, located in the printed PDF like ``PDFChapterHeading``.
 package struct PDFOutlineHeading: Decodable {
 	/// The outline level: one deeper inside a part (see `BookParts`).
