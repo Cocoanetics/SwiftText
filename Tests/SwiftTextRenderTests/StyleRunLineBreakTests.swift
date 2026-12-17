@@ -1,0 +1,118 @@
+//  StyleRunLineBreakTests.swift
+//  SwiftTextRenderTests
+
+import Foundation
+import Testing
+@testable import SwiftTextRender
+import SwiftTextCSS
+import SwiftTextHTML
+
+/// A style change is no break opportunity (UAX #14). Where emphasis ends right
+/// before punctuation, the line may break only where the joined text could, so
+/// the mark stays on the line with the word.
+@Suite("Line breaks across style runs")
+struct StyleRunLineBreakTests {
+	/// The page from the report: 100 mm wide with 8 mm margins, and Courier at
+	/// 12 pt, so 33 characters fit on a line. The body's default margin would
+	/// narrow the line, so it goes.
+	static let css = """
+	body { margin: 0; }
+	p { font-family: Courier, monospace; font-size: 12pt; hyphens: none; -webkit-hyphens: none; margin: 0; }
+	"""
+	static let contentWidth = (100.0 - 2 * 8) / 25.4 * 96
+	/// Leaves room for a space and eight more characters on the line.
+	static let filler = String(repeating: "M", count: 25)
+
+	@Test("Punctuation after emphasis stays on the line with the word", arguments: [
+		("MMMMMMMMMMMMMMMMMMMMMMMMMM **clause**.", ["MMMMMMMMMMMMMMMMMMMMMMMMMM", "clause."]),
+		("MMMMMMMMMMMMMMMMMMMMMMMMM **someone**:", ["MMMMMMMMMMMMMMMMMMMMMMMMM", "someone:"]),
+		("MMMMMMMMMMMMMMMMMMMMMMMMMMMM *name*,", ["MMMMMMMMMMMMMMMMMMMMMMMMMMMM", "name,"]),
+		// A word joiner between the emphasis and the mark changes nothing.
+		("MMMMMMMMMMMMMMMMMMMMMMMMMM **clause**\u{2060}.", ["MMMMMMMMMMMMMMMMMMMMMMMMMM", "clause."])
+	])
+	func punctuationAfterEmphasis(_ testCase: (markdown: String, lines: [String])) async throws {
+		let html = MarkdownToHTML.convert(testCase.markdown)
+		#expect(try await lineTexts(html).map { $0.joined(separator: " ") } == testCase.lines)
+	}
+
+	@Test("Punctuation after an HTML element stays on the line with the word", arguments: ["strong", "em", "a href=\"#n\"", "span"])
+	func punctuationAfterElement(_ element: String) async throws {
+		let name = element.prefix { $0 != " " }
+		let html = "<p>MMMMMMMMMMMMMMMMMMMMMMMMMM <\(element)>clause</\(name)>.</p>"
+		#expect(try await lineTexts(html).map { $0.joined(separator: " ") } == ["MMMMMMMMMMMMMMMMMMMMMMMMMM", "clause."])
+	}
+
+	/// UAX #14 breaks after a hyphen or an en dash, so the line still ends there
+	/// when the next style starts right after it.
+	@Test("A break opportunity where the style changes still breaks the line", arguments: [
+		("well-<em>known</em> word", [["well-"], ["known", "word"]]),
+		("1844–<strong>1849</strong>", [["1844–"], ["1849"]])
+	])
+	func breakOpportunityAtStyleChange(_ testCase: (html: String, lines: [[String]])) async throws {
+		let lines = try await lineTexts("<p>\(Self.filler) \(testCase.html)</p>")
+		#expect(lines == [[Self.filler] + testCase.lines[0], testCase.lines[1]])
+	}
+
+	/// A word joiner forbids the break after the en dash, also where it opens
+	/// the next style.
+	@Test("A word joiner at a style change keeps the words together")
+	func wordJoinerAtStyleChange() async throws {
+		let lines = try await lineTexts("<p>\(Self.filler) 1844–<strong>\u{2060}1849</strong></p>")
+		#expect(lines == [[Self.filler], ["1844–1849"]])
+	}
+
+	/// A soft hyphen right before a style change is a hyphenation point like
+	/// any other: the line ends there with a hyphen.
+	@Test("A soft hyphen before a style change breaks with a hyphen")
+	func softHyphenAtStyleChange() async throws {
+		let html = "<p style=\"hyphens: manual\">\(Self.filler) Donau\u{00AD}<strong>dampfschiff</strong></p>"
+		#expect(try await lineTexts(html) == [[Self.filler, "Donau-"], ["dampfschiff"]])
+	}
+
+	/// The margin, border and padding of an inline box sit between the word and
+	/// the mark, but they are no break opportunity either.
+	@Test("Punctuation after padded inline code stays with the code")
+	func punctuationAfterPaddedCode() async throws {
+		let html = "<p>\(Self.filler) <code style=\"padding: 0 4px\">call()</code>.</p>"
+		#expect(try await lineTexts(html) == [[Self.filler], ["call()", "."]])
+	}
+
+	// MARK: - Helpers
+
+	/// The text of each line of the first paragraph, split where the line
+	/// builder left a gap between two fragments.
+	private func lineTexts(_ html: String) async throws -> [[String]] {
+		let root = try await layoutTree(html, css: [Self.css], contentWidth: Self.contentWidth)
+		let paragraph = try #require(firstBlock(in: root) { $0.element?.localName == "p" })
+		return paragraph.lines.map { line in
+			var words: [String] = []
+			var previousEnd: Double?
+			for fragment in line.fragments {
+				if let previousEnd, fragment.x - previousEnd < 0.5, let last = words.popLast() {
+					words.append(last + fragment.text)
+				} else {
+					words.append(fragment.text)
+				}
+				previousEnd = fragment.x + fragment.width
+			}
+			return words
+		}
+	}
+
+	private func layoutTree(_ html: String, css: [String], contentWidth: Double) async throws -> BlockBox {
+		let builder = try await DomBuilder(html: Data(html.utf8), baseURL: nil)
+		let root = try #require(builder.root)
+		let styled = StyledElement.build(domElement: root, resolver: StyleResolver(authorStyleSheets: css))
+		let rootBox = try #require(BoxTreeBuilder.build(from: styled) as? BlockBox)
+		LayoutEngine(fonts: FontBook()).layout(root: rootBox, contentWidth: contentWidth, originX: 0, originY: 0)
+		return rootBox
+	}
+
+	private func firstBlock(in box: BlockBox, where predicate: (BlockBox) -> Bool) -> BlockBox? {
+		if predicate(box) { return box }
+		for case let child as BlockBox in box.children {
+			if let found = firstBlock(in: child, where: predicate) { return found }
+		}
+		return nil
+	}
+}
