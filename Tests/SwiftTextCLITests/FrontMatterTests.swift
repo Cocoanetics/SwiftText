@@ -261,6 +261,19 @@ struct FrontMatterTests {
 		#expect(output.contains("<h2 id=\"chapter-one\">Chapter One</h2>"))
 	}
 
+	@Test("--toc-title replaces the contents heading in any --language; blank keeps the label")
+	func tocTitle() throws {
+		let markdown = "# Book Title\n\n## Chapter One\n\nText."
+		let custom = try renderHTML(markdown, ["--toc-title", "Contents & <More>", "--language", "de"])
+		#expect(custom.contains("<nav class=\"toc\" role=\"doc-toc\">\n<p class=\"toc-title\">Contents &amp; &lt;More&gt;</p>"))
+		#expect(!custom.contains("Inhalt"))
+		#expect(try renderHTML(markdown, ["--toc-title", " Contents "]).contains("<p class=\"toc-title\">Contents</p>"))
+		for unset in [[], ["--toc-title", ""], ["--toc-title", "  "]] {
+			#expect(try renderHTML(markdown, unset).contains("<p class=\"toc-title\">Table of Contents</p>"), "\(unset)")
+		}
+		#expect(try renderHTML(markdown, ["--language", "de"]).contains("<p class=\"toc-title\">Inhalt</p>"))
+	}
+
 	@Test("the H1 stays when the title differs or there is no title page")
 	func titleHeadingKept() throws {
 		let markdown = "# Book Title\n\n## Chapter One\n\nText."

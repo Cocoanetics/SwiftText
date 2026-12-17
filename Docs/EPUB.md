@@ -39,6 +39,11 @@ swifttext render manuscript.md -o book.epub \
   unchanged, but the spine runs from the title page straight into the first
   chapter, and the `toc` landmark (which would point at a page outside the
   spine) is left out. By default the contents page follows the title page.
+- **`--toc-title <text>`** — the contents page's title, such as `Contents`
+  (`EpubOptions.tocTitle` in the library): the heading of `nav.xhtml`'s table
+  of contents, its `<title>` and the `toc` landmark. Without it the heading is
+  the book title and the other two use the `--language` label ("Table of
+  Contents", "Inhalt", …). The same option titles the HTML/PDF `--toc` page.
 - **`--cover <image>`** — JPEG/PNG/GIF/WebP/SVG. Embedded as the OPF
   `cover-image`, wrapped in an aspect-fit SVG so it fills the screen. Apple
   Books wants a cover at least 1400px wide.

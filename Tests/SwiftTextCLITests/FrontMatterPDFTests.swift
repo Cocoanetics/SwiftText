@@ -8,7 +8,7 @@ import Testing
 @MainActor
 struct FrontMatterPDFTests {
 	private func render(engine: String, footnotes: String = "section", css: String? = nil,
-	                    title: String = "Ein Buch", subtitle: String = "Ein Untertitel") async throws -> PDFDocument {
+	                    title: String = "Ein Buch", subtitle: String = "Ein Untertitel", tocTitle: String? = nil) async throws -> PDFDocument {
 		let lorem = "Lorem ipsum dolor sit amet, consetetur sadipscing elitr, sed diam nonumy eirmod tempor invidunt ut labore et dolore magna aliquyam erat, sed diam voluptua. "
 		let markdown = (1...3).map { chapter in
 			let sections = (1...2).map { section in
@@ -29,6 +29,9 @@ struct FrontMatterPDFTests {
 			let cssURL = directory.appendingPathComponent("book.css")
 			try css.write(to: cssURL, atomically: true, encoding: .utf8)
 			arguments += ["--css", cssURL.path]
+		}
+		if let tocTitle {
+			arguments += ["--toc-title", tocTitle]
 		}
 		let command = try Render.parse(arguments)
 		try await command.run()
@@ -73,6 +76,14 @@ struct FrontMatterPDFTests {
 		let first = try #require(document.page(at: 0)?.string)
 		#expect(first.contains("Ein Buch") && !first.contains("Kapitel 1"))
 		#expect(try #require(document.page(at: 1)?.string).contains("Inhalt"))
+	}
+
+	@Test("--toc-title heads the contents page instead of the --language label", .timeLimit(.minutes(3)), arguments: ["webkit", "swift"])
+	func tocTitle(engine: String) async throws {
+		let document = try await render(engine: engine, tocTitle: "Contents")
+		let contents = try #require(document.page(at: 1)?.string)
+		#expect(contents.contains("Contents") && contents.contains("Kapitel 1"), "contents: \(contents)")
+		#expect(!contents.contains("Inhalt"))
 	}
 
 	@Test("the swift engine's contents separates and right-aligns the page numbers, with or without --css",

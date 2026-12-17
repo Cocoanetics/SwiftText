@@ -111,6 +111,23 @@ struct PublicationMetadataTests {
 		#expect(opf.contains("properties=\"nav\""))
 		#expect(!opf.contains("<itemref idref=\"nav\""))
 	}
+
+	@Test("--toc-title names the EPUB contents page", .enabled(if: unzipAvailable))
+	func epubTocTitle() async throws {
+		#expect(try Render.parse([]).tocTitle == nil)
+		let directory = FileManager.default.temporaryDirectory.appendingPathComponent("swifttext-epub-\(UUID().uuidString)")
+		try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+		defer { try? FileManager.default.removeItem(at: directory) }
+		let input = directory.appendingPathComponent("t.md")
+		try "# One\n\nText.\n\n# Two\n\nText.\n".write(to: input, atomically: true, encoding: .utf8)
+		let output = directory.appendingPathComponent("t.epub")
+		try await Render.parse([input.path, "-o", output.path, "--title", "Sample", "--language", "de", "--toc-title", "Contents"]).run()
+		let nav = try unzipped(output, "OEBPS/nav.xhtml")
+		#expect(nav.contains("<title>Contents</title>"))
+		#expect(nav.contains("<h1>Contents</h1>"))
+		#expect(nav.contains("epub:type=\"toc\">Contents</a>"))
+		#expect(!nav.contains("Inhalt"))
+	}
 	#endif
 }
 
