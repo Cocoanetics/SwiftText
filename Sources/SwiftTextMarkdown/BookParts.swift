@@ -44,6 +44,7 @@ public enum BookParts {
 		let label = title[..<colon.lowerBound].trimmingCharacters(in: .whitespaces)
 		guard !label.isEmpty, label.split(separator: " ").count <= 3,
 		      label.allSatisfy({ $0.isLetter || $0.isNumber || $0 == " " || $0 == "." }) else { return nil }
-		return (label, String(title[colon.upperBound...]).trimmingCharacters(in: .whitespaces))
+		// Only leading space goes: the trailing space separates inline formatting that follows.
+		return (label, String(title[colon.upperBound...].drop { $0 == " " || $0 == "\t" }))
 	}
 }

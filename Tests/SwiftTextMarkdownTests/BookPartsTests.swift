@@ -40,5 +40,7 @@ struct BookPartsTests {
 		#expect(html == #"<h1 id="part-i-beginnings" class="part"><span class="part-label">Part I<span class="part-separator">: </span></span><em>Beginnings</em></h1>"#)
 		#expect(SwiftMarkdownHTMLRenderer.convert("# Part I: Beginnings") == "<h1>Part I: Beginnings</h1>")
 		#expect(SwiftMarkdownHTMLRenderer.convert("# Beginnings {.part}") == #"<h1 class="part">Beginnings</h1>"#)
+		// The space before inline formatting after the label is kept.
+		#expect(SwiftMarkdownHTMLRenderer.convert("# Part I: The *Beginning* {.part}").hasSuffix("</span></span>The <em>Beginning</em></h1>"))
 	}
 }
