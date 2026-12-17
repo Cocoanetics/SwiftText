@@ -198,7 +198,18 @@ private struct HTMLRenderer: MarkupVisitor {
 			}
 		}
 		output += "<h\(level)\(attributes.html)>"
-		visitInlines(of: parsed.heading)
+		// A part's label (`Part I` of `Part I: Beginnings`) gets its own span, so the
+		// part page can set it above the title. The separator stays in the text (and
+		// in a PDF's text layer), for the contents, the outline and screen readers.
+		let children = MarkdownAttributes.coalescingText(in: parsed.heading)
+		if BookParts.isPart(attributes.classes), let first = children.first as? Text, let split = BookParts.label(of: first.string),
+		   !split.rest.isEmpty || children.count > 1 {
+			output += "<span class=\"part-label\">\(escapeHTMLNotQuote(split.label))<span class=\"part-separator\">: </span></span>"
+			let rest: [Markup] = split.rest.isEmpty ? [] : [Text(split.rest)]
+			visitInlines(of: parsed.heading.withUncheckedChildren(rest + children.dropFirst()))
+		} else {
+			visitInlines(of: parsed.heading)
+		}
 		output += "</h\(level)>"
 	}
 

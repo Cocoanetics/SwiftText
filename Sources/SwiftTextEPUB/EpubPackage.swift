@@ -8,6 +8,7 @@
 //  writer, with `mimetype` first and stored.
 
 import Foundation
+import SwiftTextMarkdown
 
 enum EpubPackageBuilder {
 
@@ -189,12 +190,40 @@ enum EpubPackageBuilder {
 
 	// MARK: - Navigation
 
+	/// A listed chapter and, for a part, the listed chapters it holds.
+	private struct TocItem {
+		let chapter: EpubChapter
+		var chapters: [EpubChapter] = []
+	}
+
+	/// The chapters the navigation documents list, each part holding the chapters
+	/// after it (see `BookParts.nestedLevels`).
+	private static func tocItems(_ chapters: [EpubChapter]) -> [TocItem] {
+		let body = chapters.filter { !$0.isFrontmatter }
+		let levels = BookParts.nestedLevels(body.map { (1, $0.classes) })
+		var items: [TocItem] = []
+		// A chapter one level down belongs to the part listed last; an unlisted part
+		// groups nothing, so its chapters are never hidden with it.
+		for (chapter, level) in zip(body, levels) where !chapter.isUnlisted {
+			if level > 1, !items.isEmpty {
+				items[items.count - 1].chapters.append(chapter)
+			} else {
+				items.append(TocItem(chapter: chapter))
+			}
+		}
+		return items
+	}
+
 	private static func navXHTML(metadata: EpubMetadata, chapters: [EpubChapter], firstBodyID: String?, hasCover: Bool, tocPage: Bool) -> String {
-		let tocItems = chapters.filter { !$0.isFrontmatter && !$0.isUnlisted }.map { chapter in
+		func item(_ chapter: EpubChapter, children: [EpubChapter], indent: String) -> String {
 			let link = "<a href=\"\(href(chapterID: chapter.id, fragment: nil))\">\(XML.escapeText(chapter.title))</a>"
-			guard !chapter.subentries.isEmpty else { return "      <li>\(link)</li>" }
-			return "      <li>\(link)\n" + navList(chapter.subentries, chapterID: chapter.id, indent: "        ") + "      </li>"
-		}.joined(separator: "\n")
+			guard !chapter.subentries.isEmpty || !children.isEmpty else { return "\(indent)<li>\(link)</li>" }
+			// One `<ol>` per `<li>`: a part's own sub-headings come before its chapters.
+			let nested = navItems(chapter.subentries, chapterID: chapter.id, indent: indent + "    ")
+				+ children.map { item($0, children: [], indent: indent + "    ") + "\n" }.joined()
+			return "\(indent)<li>\(link)\n\(indent)  <ol>\n" + nested + "\(indent)  </ol>\n\(indent)</li>"
+		}
+		let listItems = tocItems(chapters).map { item($0.chapter, children: $0.chapters, indent: "      ") }.joined(separator: "\n")
 
 		let labels = EpubNavLabels.labels(forLanguage: metadata.language)
 		var landmarks = ""
@@ -215,7 +244,7 @@ enum EpubPackageBuilder {
 		<nav epub:type="toc" id="toc" role="doc-toc">
 		<h1>\(XML.escapeText(metadata.title))</h1>
 		    <ol>
-		\(tocItems)
+		\(listItems)
 		    </ol>
 		</nav>
 		<nav epub:type="landmarks" id="landmarks" hidden="hidden">
@@ -236,16 +265,21 @@ enum EpubPackageBuilder {
 
 	/// A nested `<ol>` of sub-heading entries, each linking into `chapterID`'s file.
 	private static func navList(_ entries: [EpubTocEntry], chapterID: String, indent: String) -> String {
-		var list = "\(indent)<ol>\n"
+		"\(indent)<ol>\n" + navItems(entries, chapterID: chapterID, indent: indent + "  ") + "\(indent)</ol>\n"
+	}
+
+	/// The `<li>` lines of `navList`, without the list around them.
+	private static func navItems(_ entries: [EpubTocEntry], chapterID: String, indent: String) -> String {
+		var items = ""
 		for entry in entries {
 			let link = "<a href=\"\(href(chapterID: chapterID, fragment: entry.fragment))\">\(XML.escapeText(entry.title))</a>"
 			if entry.children.isEmpty {
-				list += "\(indent)  <li>\(link)</li>\n"
+				items += "\(indent)<li>\(link)</li>\n"
 			} else {
-				list += "\(indent)  <li>\(link)\n" + navList(entry.children, chapterID: chapterID, indent: indent + "    ") + "\(indent)  </li>\n"
+				items += "\(indent)<li>\(link)\n" + navList(entry.children, chapterID: chapterID, indent: indent + "  ") + "\(indent)</li>\n"
 			}
 		}
-		return list + "\(indent)</ol>\n"
+		return items
 	}
 
 	private static func href(chapterID: String, fragment: String?) -> String {
@@ -259,7 +293,8 @@ enum EpubPackageBuilder {
 		var depth = 1
 
 		// Emits one navPoint (and its children, nested inside it) in reading order.
-		func appendNavPoint(title: String, src: String, children: [EpubTocEntry], chapterID: String, level: Int) {
+		// A part's chapters follow its own sub-headings, one level down.
+		func appendNavPoint(title: String, src: String, children: [EpubTocEntry], chapterID: String, level: Int, chapters: [EpubChapter] = []) {
 			order += 1
 			depth = max(depth, level)
 			let indent = String(repeating: "  ", count: level + 1)
@@ -273,12 +308,16 @@ enum EpubPackageBuilder {
 				appendNavPoint(title: child.title, src: href(chapterID: chapterID, fragment: child.fragment),
 				               children: child.children, chapterID: chapterID, level: level + 1)
 			}
+			for chapter in chapters {
+				appendNavPoint(title: chapter.title, src: href(chapterID: chapter.id, fragment: nil),
+				               children: chapter.subentries, chapterID: chapter.id, level: level + 1)
+			}
 			navPoints += "\(indent)</navPoint>\n"
 		}
 
-		for chapter in chapters where !chapter.isFrontmatter && !chapter.isUnlisted {
-			appendNavPoint(title: chapter.title, src: href(chapterID: chapter.id, fragment: nil),
-			               children: chapter.subentries, chapterID: chapter.id, level: 1)
+		for item in tocItems(chapters) {
+			appendNavPoint(title: item.chapter.title, src: href(chapterID: item.chapter.id, fragment: nil),
+			               children: item.chapter.subentries, chapterID: item.chapter.id, level: 1, chapters: item.chapters)
 		}
 		return """
 		<?xml version="1.0" encoding="UTF-8"?>

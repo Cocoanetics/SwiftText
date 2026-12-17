@@ -144,6 +144,20 @@ enum DefaultStylesheet {
 	  margin: 0.3em 0;
 	}
 
+	/* Part page: the title centred, its label ("Part I") in small capitals above it.
+	   The separator stays in the text for screen readers and is not seen. */
+	section.part { margin-top: 30%; }
+	h1.part, h2.part, h3.part, h4.part, h5.part, h6.part { text-align: center; }
+	.part-label {
+	  display: block;
+	  font-size: 0.6em;
+	  font-weight: normal;
+	  font-variant: small-caps;
+	  letter-spacing: 0.1em;
+	  margin-bottom: 0.5em;
+	}
+	.part-separator { color: transparent; }
+
 	/* Cover */
 	body.cover, section.cover { margin: 0; padding: 0; text-align: center; }
 	#cover-image { margin: 0; padding: 0; }
