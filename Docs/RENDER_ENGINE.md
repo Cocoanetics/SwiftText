@@ -112,6 +112,12 @@ metrics — no embedding needed.
   `counter(pages)` (optionally styled, e.g. `counter(page, upper-roman)`), and
   the `:first`/`:left`/`:right` page selectors (e.g. to suppress a header on
   the title page via `@page :first { @top-center { content: normal } }`).
+  The Swift engine honours authored margins on all sides, including zero.
+  Headers and footers that are taller than their top or bottom margin strip
+  are omitted, with one warning per render (written to stderr by the CLI).
+  Increase the relevant `@page` margin or reduce the margin-box font size to
+  retain them. Unlike Swift, the CLI's WebKit engine reserves at least 48pt
+  on furniture edges, so tight margins can paginate differently between engines.
 - Images: JPEG, and PNG in every colour type — palette, alpha and interlaced
   images are unpacked into colour plus a soft mask. An `<img>` sits in the line
   like a glyph (with `vertical-align`) unless it is styled block-level, and
