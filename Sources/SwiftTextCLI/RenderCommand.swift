@@ -292,7 +292,8 @@ struct Render: AsyncParsableCommand {
 					                                         title: resolvedTitle, mirrored: mirroredHeads, numberFrom: numberFrom,
 					                                         firstHeadPage: mirroredHeads || numberFromChapter ? chapterPage : (titlePage ? 1 : 0))
 				} else if swiftHeads {
-					strings["chapter"] = SwiftPageFurniture.chapterTitles(FrontMatterHTML.headings(in: html), level: level, anchorPages: rendered.anchorPages)
+					strings = SwiftPageFurniture.headStrings(FrontMatterHTML.headings(in: html), level: level, anchorPages: rendered.anchorPages,
+					                                         pageCount: rendered.pageCount, title: resolvedTitle)
 				}
 				rendered = try await renderPDF(html: html, baseURL: baseURL, title: resolvedTitle, authors: author, userCSS: userCSS, pageStrings: strings)
 			}
@@ -623,7 +624,7 @@ struct Render: AsyncParsableCommand {
 		}
 		let furniture = mirroredHeads || numberFromChapter
 			? SwiftPageFurniture.bookCSS(mirrored: mirroredHeads, numbers: pageNumbers, heads: runningHeads)
-			: SwiftPageFurniture.css(pageNumbers: pageNumbers, title: runningHeads ? title : nil, hasTitlePage: titlePage)
+			: SwiftPageFurniture.css(pageNumbers: pageNumbers, heads: runningHeads, hasTitlePage: titlePage)
 		let rendered = try await HTMLRenderer.renderPDFWithAnchors(html: html, css: furniture.map { [$0] } ?? [], fonts: fonts, baseURL: baseURL,
 		                                                           options: options, title: title, authors: authors, language: language)
 		return (rendered.data, rendered.anchorPages, rendered.pageCount)

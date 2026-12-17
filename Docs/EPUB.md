@@ -106,6 +106,19 @@ section's `epub:type` and DPUB-ARIA `role`, and the `epub:type` of its `<body>`.
 | `.acknowledgements` (or `.acknowledgments`) | `acknowledgments` | `doc-acknowledgments` | front/back |
 | `.backmatter` | — | — | `backmatter` |
 
+A `.part` chapter also groups the chapters after it: the nav's `<ol>` and the
+NCX nest them under the part, up to the next part or a chapter-level heading of
+the back matter (`.backmatter`, `.copyright`, `.dedication`,
+`.acknowledgements`). An `.unlisted` part groups nothing. The HTML/PDF `--toc`
+contents and the PDF outline nest the same way. A title such as
+`Part I: Beginnings` puts its label in `<span class="part-label">`, so the part
+page sets "Part I" in small capitals above "Beginnings"; the separator, as
+written (`: `, or ` : ` with French spacing), stays in the text (drawn
+transparent) for screen readers and the contents. In PDF a part
+opens a page of its own, on the side `--chapter-start` asks for, with no running
+head, and every chapter of its level after it starts a new page too. Style it
+with `.part`, `.part-label` and `.part-separator` in `--css`.
+
 "Front/back" is `frontmatter` before the first chapter or part and `backmatter`
 after it. Content before the first chapter heading stays `frontmatter`. The
 "Beginning" landmark points at the first `bodymatter` chapter. The cover's SVG

@@ -9,6 +9,7 @@
 import Foundation
 import SwiftTextEPUB
 import SwiftTextHTML
+import SwiftTextMarkdown
 
 /// What `markdownToHTML` emits ahead of the body.
 struct FrontMatter {
@@ -62,18 +63,22 @@ struct HeadingEntry: Equatable {
 	var id: String
 	var text: String
 	var isUnlisted = false
+	/// The heading's classes; `part` makes it a part (see `BookParts`).
+	var classes: [String] = []
+
+	var isPart: Bool { BookParts.isPart(classes) }
 }
 
 /// Page numbers and running heads for the swift engine, as `@page` margin boxes.
 enum SwiftPageFurniture {
 
 	/// The stylesheet drawing the footer number and/or the header (book title left,
-	/// current chapter right). The title page, when there is one, gets neither.
-	static func css(pageNumbers: Bool, title: String?, hasTitlePage: Bool) -> String? {
+	/// current chapter right, from `headStrings`). The title page, when there is one, gets neither.
+	static func css(pageNumbers: Bool, heads: Bool, hasTitlePage: Bool) -> String? {
 		var boxes: [(area: String, content: String)] = []
 		if pageNumbers { boxes.append(("bottom-center", "counter(page)")) }
-		if let title {
-			boxes.append(("top-left", cssString(title)))
+		if heads {
+			boxes.append(("top-left", "string(head-title)"))
 			boxes.append(("top-right", "string(chapter)"))
 		}
 		guard !boxes.isEmpty else { return nil }
@@ -97,6 +102,21 @@ enum SwiftPageFurniture {
 			current = startsOnPage[page] ?? current
 			return current
 		}
+	}
+
+	/// The zero-based pages where a part heading of `level` starts: a part page has no running head.
+	static func partPages(_ headings: [HeadingEntry], level: Int, anchorPages: [String: Int]) -> Set<Int> {
+		Set(headings.filter { $0.level == level && $0.isPart }.compactMap { anchorPages[$0.id] })
+	}
+
+	/// The per-page strings `css` reads, one entry per physical page (`pageCount`): the book
+	/// title and the current chapter, both left out on a part's page.
+	static func headStrings(_ headings: [HeadingEntry], level: Int, anchorPages: [String: Int], pageCount: Int, title: String) -> [String: [String]] {
+		let chapters = chapterTitles(headings, level: level, anchorPages: anchorPages)
+		let parts = partPages(headings, level: level, anchorPages: anchorPages)
+		let pages = 0..<max(pageCount, chapters.count, 1)
+		return ["head-title": pages.map { parts.contains($0) ? "" : title },
+		        "chapter": pages.map { parts.contains($0) || chapters.isEmpty ? "" : chapters[min($0, chapters.count - 1)] }]
 	}
 
 	/// The classic book layout, for `--mirrored-heads` and `--number-from-chapter`, as margin boxes
@@ -149,22 +169,18 @@ enum SwiftPageFurniture {
 	static func bookStrings(_ headings: [HeadingEntry], level: Int, anchorPages: [String: Int], pageCount: Int, title: String,
 	                        mirrored: Bool, numberFrom: Int, firstHeadPage: Int) -> [String: [String]] {
 		let openers = Set(headings.filter { $0.level == level }.compactMap { anchorPages[$0.id] })
+		let parts = partPages(headings, level: level, anchorPages: anchorPages)
 		let chapters = chapterTitles(headings, level: level, anchorPages: anchorPages)
 		var numbers: [String] = [], titles: [String] = [], chapterHeads: [String] = []
 		for page in 0..<max(pageCount, 1) {
 			numbers.append(page >= numberFrom ? String(page - numberFrom + 1) : "")
-			let headed = page >= firstHeadPage && !(mirrored && openers.contains(page))
+			let headed = page >= firstHeadPage && !parts.contains(page) && !(mirrored && openers.contains(page))
 			let isLeft = !page.isMultiple(of: 2)
 			let chapter = chapters.isEmpty ? "" : chapters[min(page, chapters.count - 1)]
 			titles.append(headed && (isLeft || !mirrored) ? title : "")
 			chapterHeads.append(headed && (!isLeft || !mirrored) ? chapter : "")
 		}
 		return ["pnum": numbers, "head-title": titles, "head-chapter": chapterHeads]
-	}
-
-	private static func cssString(_ value: String) -> String {
-		"\"" + value.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
-			.replacingOccurrences(of: "\n", with: " ") + "\""
 	}
 }
 
@@ -190,7 +206,7 @@ enum FrontMatterHTML {
 			let text = unescape(withAlt.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression))
 				.trimmingCharacters(in: .whitespacesAndNewlines)
 			if !id.isEmpty && !text.isEmpty {
-				result.append(HeadingEntry(level: level, id: id, text: text, isUnlisted: classes.contains("unlisted")))
+				result.append(HeadingEntry(level: level, id: id, text: text, isUnlisted: classes.contains("unlisted"), classes: classes.map(String.init)))
 			}
 		}
 		return result
@@ -198,11 +214,16 @@ enum FrontMatterHTML {
 
 	/// The headings the contents lists: those of `chapterLevel` and up to `depth`
 	/// levels below them, starting at the first chapter heading (like the EPUB nav).
+	/// Inside a part, an entry's `level` is one deeper, so its chapters nest under it.
 	static func contentsEntries(_ headings: [HeadingEntry], chapterLevel: Int, depth: Int) -> [HeadingEntry] {
 		var started = false
-		return headings.filter { heading in
+		let levels = BookParts.nestedLevels(headings.map { ($0.level, $0.classes) })
+		return zip(headings, levels).compactMap { heading, level in
 			if heading.level == chapterLevel { started = true }
-			return started && !heading.isUnlisted && heading.level >= chapterLevel && heading.level <= chapterLevel + depth
+			guard started && !heading.isUnlisted && heading.level >= chapterLevel && heading.level <= chapterLevel + depth else { return nil }
+			var entry = heading
+			entry.level = level
+			return entry
 		}
 	}
 
@@ -315,7 +336,9 @@ enum FrontMatterHTML {
 		var html = "<table class=\"toc-list\">\n"
 		for entry in entries {
 			let indent = max(entry.level - top, 0)
-			html += "<tr><td class=\"toc-text toc-depth-\(indent)\"><a href=\"#\(escape(entry.id, attribute: true))\">\(escape(keepingNumericRangesTogether(entry.text)))</a></td>"
+			// On the row, so the page cell lines up with the part's title.
+			html += entry.isPart ? "<tr class=\"toc-part\">" : "<tr>"
+			html += "<td class=\"toc-text toc-depth-\(indent)\"><a href=\"#\(escape(entry.id, attribute: true))\">\(escape(keepingNumericRangesTogether(entry.text)))</a></td>"
 			switch pageNumbers {
 			case .none:
 				html += "</tr>\n"
@@ -347,6 +370,8 @@ enum FrontMatterHTML {
 	nav.toc .toc-depth-3 { padding-left: 4.5em; }
 	nav.toc .toc-depth-4 { padding-left: 6em; }
 	nav.toc .toc-depth-5 { padding-left: 7.5em; }
+	nav.toc .toc-depth-6 { padding-left: 9em; }
+	nav.toc tr.toc-part td { font-weight: 600; padding-top: 0.6em; }
 	nav.toc .toc-page { width: 2.5em; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 	nav.toc .toc-pending { visibility: hidden; }
 	"""
