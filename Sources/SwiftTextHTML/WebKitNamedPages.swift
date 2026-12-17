@@ -203,6 +203,14 @@ extension WebKitBrowser {
 	func shiftedForSideMargins(_ data: Data, skipping: Set<Int> = []) -> Data {
 		#if os(macOS)
 		guard let margins = pageSideMargins else { return data }
+		// Furniture is stamped after the content moves. Replace the temporary
+		// recto layout margins with the authored sides at the final physical index.
+		// Named runs keep their own margins, just as their content stays unshifted.
+		printedPageMargins = printedPageMargins.enumerated().map { index, margin in
+			guard !skipping.contains(index) else { return margin }
+			let sides = margins.margins(pageIndex: index)
+			return PDFPageMargins(top: margin.top, right: sides.right, bottom: margin.bottom, left: sides.left)
+		}
 		return PDFPageShift.apply(to: data) { skipping.contains($0) ? 0 : margins.shift(pageIndex: $0) }
 		#else
 		return data

@@ -465,6 +465,52 @@ struct RenderPageFurnitureTests {
 		#expect(abs((right - left) / 72 * 25.4 - 5) < 1.5, "inside margin should be 5 mm wider on the recto, got \(right) vs \(left)")
 	}
 
+	@Test("webkit: furniture follows authored side margins after page shifts", .timeLimit(.minutes(2)),
+	      arguments: [false, true], [false, true])
+	func webkitFurnitureSideMargins(namedRun: Bool, mirrored: Bool) async throws {
+		// A leading named page makes the following unnamed run start on a verso,
+		// so its local page indices cannot be used for the furniture margins.
+		let prefix = namedRun ? "<div class=\"wide\">\n\nNamed content.\n\n</div>\n\n" : ""
+		let markdown = prefix + "# Eins\n\nFirst body.\n\n# Zwei\n\nSecond body.\n\n# Drei\n\nThird body.\n"
+		let css = """
+		@page { margin: 20mm; }
+		@page :right { margin-left: 30mm; margin-right: 10mm; }
+		@page :left { margin-left: 10mm; margin-right: 30mm; }
+		@page :first { margin-left: 25mm; margin-right: 15mm; }
+		@page wide { size: A4 landscape; margin: 20mm 13mm 20mm 9mm; }
+		.wide { page: wide; }
+		"""
+		let arguments = ["--running-heads"] + (mirrored ? ["--mirrored-heads"] : [])
+		let document = try await render(markdown, arguments: arguments, css: css)
+		try #require(document.pageCount == (namedRun ? 4 : 3))
+		let mm = 72.0 / 25.4
+		for index in 0..<document.pageCount {
+			let page = try #require(document.page(at: index))
+			let bounds = page.bounds(for: .mediaBox)
+			let isNamed = namedRun && index == 0
+			let isLeft = !index.isMultiple(of: 2)
+			let sides: (left: Double, right: Double) = isNamed ? (9, 13) : (index == 0 ? (25, 15) : (isLeft ? (10, 30) : (30, 10)))
+			let footer = try #require(page.selection(for: CGRect(x: 0, y: 0, width: bounds.width, height: 20 * mm)))
+			#expect(footer.string == String(index + 1))
+			let number = footer.bounds(for: page)
+			if mirrored {
+				let edge = isLeft ? number.minX : number.maxX
+				let expected = isLeft ? sides.left * mm : bounds.maxX - sides.right * mm
+				#expect(abs(edge - expected) < 2, "page \(index + 1): mirrored footer missed the authored outside edge")
+			} else {
+				let center = (bounds.minX + sides.left * mm + bounds.maxX - sides.right * mm) / 2
+				#expect(abs(number.midX - center) < 2, "page \(index + 1): footer is not centered in the authored content box")
+				if !isNamed {
+					let header = try #require(page.selection(for: CGRect(x: 0, y: bounds.maxY - 20 * mm, width: bounds.width, height: 20 * mm)))
+					#expect(header.string?.contains("Ein Buch") == true)
+					let ink = header.bounds(for: page)
+					#expect(abs(ink.minX - sides.left * mm) < 2, "page \(index + 1): title missed the authored left margin")
+					#expect(abs(ink.maxX - (bounds.maxX - sides.right * mm)) < 2, "page \(index + 1): chapter missed the authored right margin")
+				}
+			}
+		}
+	}
+
 	@Test("webkit: page-foot notes fit their page with :left/:right margins", .timeLimit(.minutes(3)))
 	func pageFootnotesWithSideMargins() async throws {
 		let line = "Dies ist ein Satz mit etwas Text, damit die Zeilen gefüllt werden und der Absatz mehrere Zeilen lang wird. "
