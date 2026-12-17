@@ -3,10 +3,6 @@
 //
 //  The public entry point: parse HTML, resolve styles, build and lay out the
 //  box tree, paint it, and assemble a PDF — all cross-platform, with no WebKit.
-//
-//  This first version renders a single auto-height page (no pagination yet), so
-//  the full document is visible for verifying layout. Real @page-sized,
-//  paginated output is layered on next.
 
 import Foundation
 import SwiftTextHTML
@@ -119,7 +115,8 @@ public enum HTMLRenderer {
 	///     (fetched over HTTP by default; see `RenderOptions.imageLoader`).
 	///   - title: Optional document title written to the PDF Info dictionary.
 	///   - authors: Document authors written to the PDF Info dictionary. `language` is the catalog `/Lang` (omitted when nil or empty).
-	///   - warningHandler: Receives warnings for images that cannot be rendered.
+	///   - warningHandler: Receives warnings for content that cannot be rendered,
+	///     including headers or footers that cannot fit within the page margins.
 	///     By default, warnings are written to standard error.
 	public static func renderPDF(
 		html: String,
@@ -282,6 +279,7 @@ public enum HTMLRenderer {
 		PDFRenderMetadata.apply(to: pdf, date: options.metadataDate, title: title, authors: authors, language: language)
 		let fontBuilder = FontResourceBuilder(pdf: pdf, compress: options.compressStreams)
 		var pageObjects: [PDFDictionary] = []
+		var warnedMarginBoxOmission = false
 		for run in runs {
 			ensureLayout(for: run)
 			ensureNotes(ColumnKey(contentWidth: max(0, run.options.pageWidthPx - run.margins.horizontal), margin: run.margins.left))
@@ -312,6 +310,10 @@ public enum HTMLRenderer {
 					                                     rootStyle: rootBox.style, rootFontSize: rootBox.style.fontSize,
 					                                     pageName: run.name, strings: options.pageStrings)
 					painter.paintMarginBoxes(marginBoxes)
+					if painter.omittedMarginBoxes && !warnedMarginBoxOmission {
+						reportWarning("Headers or footers were omitted because the page margins are too small for their font height. Increase the @page top/bottom margins or reduce the margin-box font size.")
+						warnedMarginBoxOmission = true
+					}
 				}
 				pdf.addObject(painter.stream)
 				let page = PDFDictionary([

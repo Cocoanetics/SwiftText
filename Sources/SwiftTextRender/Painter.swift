@@ -470,6 +470,9 @@ public final class Painter {
 
 	// MARK: - @page margin boxes
 
+	/// Whether margin-box content was skipped because its margin strip was too short.
+	private(set) var omittedMarginBoxes = false
+
 	/// Paint resolved `@page` margin-box content (running headers/footers,
 	/// page-number counters) directly in page space, independent of the
 	/// column-to-slice mapping used for body content: margin boxes sit in the
@@ -486,7 +489,10 @@ public final class Painter {
 			let stripHeight = box.area.isTop ? geometry.margins.top : geometry.margins.bottom
 			// Preserve authored margins. Omit furniture that cannot fit rather
 			// than clipping it at the page edge or painting it over body content.
-			guard stripHeight > 0, ascent + descent <= stripHeight else { continue }
+			guard stripHeight > 0, ascent + descent <= stripHeight else {
+				omittedMarginBoxes = true
+				continue
+			}
 			let resource = builder.resourceName(for: font)
 			// Boxes sharing an edge each get their own region, so long text is
 			// truncated instead of running into its neighbour.

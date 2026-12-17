@@ -276,6 +276,8 @@ struct Render: AsyncParsableCommand {
 			print(outputURL.path)
 		case .pdf:
 			let metadataDate = try PDFReproducibility.date(deterministic: deterministic)
+			let warnings = RenderWarningReporter()
+			let reportWarning: @Sendable (String) -> Void = { warnings.report($0) }
 			// The contents' page numbers and the running chapter need the pagination:
 			// render once with fixed-width placeholders, read where each heading
 			// landed, then render again with the numbers (same layout, so the pages
@@ -284,7 +286,7 @@ struct Render: AsyncParsableCommand {
 			let bookLayout = mirroredHeads || numberFromChapter
 			let needsSecondPass = toc || swiftHeads || (engine == .swift && bookLayout)
 			var rendered = try await renderPDF(html: printHTML(markdownText, userCSS: userCSS, title: resolvedTitle, pageNumbers: toc ? .placeholder : .none),
-			                                   baseURL: baseURL, title: resolvedTitle, authors: author, userCSS: userCSS)
+			                                   baseURL: baseURL, title: resolvedTitle, authors: author, userCSS: userCSS, warningHandler: reportWarning)
 			if needsSecondPass {
 				let level = runningHeadLevel
 				let html0 = printHTML(markdownText, userCSS: userCSS, title: resolvedTitle, pageNumbers: .none)
@@ -304,7 +306,8 @@ struct Render: AsyncParsableCommand {
 					strings = SwiftPageFurniture.headStrings(FrontMatterHTML.headings(in: html), level: level, anchorPages: rendered.anchorPages,
 					                                         pageCount: rendered.pageCount, title: resolvedTitle)
 				}
-				rendered = try await renderPDF(html: html, baseURL: baseURL, title: resolvedTitle, authors: author, userCSS: userCSS, pageStrings: strings)
+				rendered = try await renderPDF(html: html, baseURL: baseURL, title: resolvedTitle, authors: author, userCSS: userCSS,
+				                               pageStrings: strings, warningHandler: reportWarning)
 			}
 			#if os(macOS)
 			if engine == .webkit, let metadataDate {
@@ -564,9 +567,10 @@ struct Render: AsyncParsableCommand {
 
 	@MainActor
 	@available(macOS 12.0, *)
-	private func renderPDF(html: String, baseURL: URL?, title: String, authors: [String], userCSS: String?, pageStrings: [String: [String]] = [:]) async throws -> PDFOutput {
+	private func renderPDF(html: String, baseURL: URL?, title: String, authors: [String], userCSS: String?, pageStrings: [String: [String]] = [:],
+	                       warningHandler: (@Sendable (String) -> Void)? = nil) async throws -> PDFOutput {
 		if engine == .swift {
-			return try await renderPDFSwift(html: html, baseURL: baseURL, title: title, authors: authors, pageStrings: pageStrings)
+			return try await renderPDFSwift(html: html, baseURL: baseURL, title: title, authors: authors, pageStrings: pageStrings, warningHandler: warningHandler)
 		}
 		#if os(macOS)
 		// If we have a baseURL (file input), write HTML next to source so local images can load.
@@ -623,7 +627,8 @@ struct Render: AsyncParsableCommand {
 
 	/// Renders the print HTML to a PDF via the cross-platform SwiftTextRender engine.
 	@available(macOS 12.0, *)
-	private func renderPDFSwift(html: String, baseURL: URL?, title: String, authors: [String], pageStrings: [String: [String]]) async throws -> PDFOutput {
+	private func renderPDFSwift(html: String, baseURL: URL?, title: String, authors: [String], pageStrings: [String: [String]],
+	                            warningHandler: (@Sendable (String) -> Void)?) async throws -> PDFOutput {
 		let size = paper.pointSize
 		let widthPoints = landscape ? size.height : size.width
 		let heightPoints = landscape ? size.width : size.height
@@ -647,7 +652,7 @@ struct Render: AsyncParsableCommand {
 			? SwiftPageFurniture.bookCSS(mirrored: mirroredHeads, numbers: pageNumbers, heads: runningHeads)
 			: SwiftPageFurniture.css(pageNumbers: pageNumbers, heads: runningHeads, hasTitlePage: titlePage)
 		let rendered = try await HTMLRenderer.renderPDFWithAnchors(html: html, css: furniture.map { [$0] } ?? [], fonts: fonts, baseURL: baseURL,
-		                                                           options: options, title: title, authors: authors, language: language)
+		                                                           options: options, title: title, authors: authors, language: language, warningHandler: warningHandler)
 		return (rendered.data, rendered.anchorPages, rendered.pageCount)
 	}
 
@@ -655,6 +660,20 @@ struct Render: AsyncParsableCommand {
 		let dir = url.deletingLastPathComponent()
 		try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 		try data.write(to: url)
+	}
+}
+
+/// Shared across pagination passes and actor boundaries; the lock protects all
+/// access to the warning set and serializes stderr writes.
+private final class RenderWarningReporter: @unchecked Sendable {
+	private let lock = NSLock()
+	private var reported = Set<String>()
+
+	func report(_ warning: String) {
+		lock.lock()
+		defer { lock.unlock() }
+		guard reported.insert(warning).inserted else { return }
+		FileHandle.standardError.write(Data("swifttext: warning: \(warning)\n".utf8))
 	}
 }
 
