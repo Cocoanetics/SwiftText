@@ -13,13 +13,23 @@ struct XHTMLRepairTests {
 		#expect(XHTMLRepair.repair("a<br>b<hr/>") == "a<br />b<hr />")
 		#expect(XHTMLRepair.repair("<input type=checkbox checked disabled>") == #"<input type="checkbox" checked="checked" disabled="disabled" />"#)
 		#expect(XHTMLRepair.repair("<a href='x?a=1&b=2' href=y>l</a>") == #"<a href="x?a=1&amp;b=2">l</a>"#)
-		#expect(XHTMLRepair.repair("<P CLASS=x>t</P>") == #"<p CLASS="x">t</p>"#)
+		#expect(XHTMLRepair.repair("<P CLASS=x>t</P>") == #"<p class="x">t</p>"#)
+		#expect(XHTMLRepair.repair(#"<Img Src="c.png" Alt="C">"#) == #"<img src="c.png" alt="C" />"#)
+		// SVG and MathML names are case-sensitive and keep their case.
+		#expect(XHTMLRepair.repair(#"<SVG viewBox="0 0 1 1"><linearGradient gradientUnits=a /></SVG>"#)
+			== #"<svg viewBox="0 0 1 1"><linearGradient gradientUnits="a" /></svg>"#)
 	}
 
 	@Test func unbalancedTags() {
 		#expect(XHTMLRepair.repair("<div><span>a</div>b</span>") == "<div><span>a</span></div>b")
 		#expect(XHTMLRepair.repair("<em>open") == "<em>open</em>")
 		#expect(XHTMLRepair.repair("<ul><li>a<li>b</ul>") == "<ul><li>a</li><li>b</li></ul>")
+		#expect(XHTMLRepair.repair("<ul><li><p>one<li><p>two</ul>") == "<ul><li><p>one</p></li><li><p>two</p></li></ul>")
+		// A nested list's item doesn't close the outer one.
+		#expect(XHTMLRepair.repair("<ul><li>a<ul><li>b<li>c</ul></ul>") == "<ul><li>a<ul><li>b</li><li>c</li></ul></li></ul>")
+		#expect(XHTMLRepair.repair("<p>a<div>b</div>") == "<p>a</p><div>b</div>")
+		#expect(XHTMLRepair.repair("<table><tr><td>a<td>b<tr><td>c</table>")
+			== "<table><tr><td>a</td><td>b</td></tr><tr><td>c</td></tr></table>")
 		#expect(XHTMLRepair.repair("</br>x") == "x")
 	}
 

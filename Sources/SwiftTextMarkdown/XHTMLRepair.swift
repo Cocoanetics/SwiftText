@@ -11,14 +11,18 @@ import Foundation
 /// The renderer's own markup is already well-formed and comes through unchanged
 /// in meaning; this fixes what an author may write as raw HTML:
 ///
+/// - HTML element and attribute names are lowercased, as XHTML is case-sensitive;
+///   names inside `<svg>` and `<math>` keep their case (`viewBox`);
 /// - void elements (`<br>`, `<img …>`) are self-closed, unquoted attribute values
 ///   are quoted and attributes without a value take their XHTML form
 ///   (`hidden="hidden"`);
 /// - an end tag closes the elements opened after its start tag, a stray one is
 ///   dropped and elements still open at the end are closed — so a raw `<div>`
 ///   and its `</div>` may sit in different HTML blocks around Markdown content;
-/// - a `<p>`, `<li>`, `<dt>`, `<dd>`, `<tr>`, `<td>`, `<th>` or `<option>` closes
-///   an open one of its own kind, as HTML's implied end tags do;
+/// - HTML's implied end tags are applied: an `<li>` closes the open item of its
+///   list, `<dt>`/`<dd>`, `<tr>`, `<td>`/`<th>` and `<option>` likewise within
+///   their container, and a `<p>` or other block start closes an open paragraph —
+///   along with any element still open inside the closed one;
 /// - HTML named character references become numeric ones (XML predefines only
 ///   five), and a bare or unknown `&` or `<` is escaped;
 /// - the content of `<script>` and `<style>` is escaped, comments are kept with
@@ -46,7 +50,27 @@ private struct Repairer {
 	private static let voidElements: Set<String> = [
 		"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"
 	]
-	private static let selfNesting: Set<String> = ["p", "li", "dt", "dd", "tr", "td", "th", "option"]
+	private static let foreignRoots: Set<String> = ["svg", "math"]
+	/// Start tags that close an open paragraph.
+	private static let closesParagraph: Set<String> = [
+		"address", "article", "aside", "blockquote", "details", "dialog", "div", "dl", "fieldset", "figcaption", "figure",
+		"footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hgroup", "hr", "main", "menu", "nav", "ol", "p",
+		"pre", "section", "table", "ul"
+	]
+	/// For a start tag, the open elements it implicitly ends and the containers
+	/// the search for one stops at.
+	private static func impliedEnd(of name: String) -> (targets: Set<String>, boundaries: Set<String>)? {
+		switch name {
+		case "li": return (["li"], ["ul", "ol", "menu", "table"])
+		case "dt", "dd": return (["dt", "dd"], ["dl", "table"])
+		case "tr": return (["tr"], ["table", "thead", "tbody", "tfoot"])
+		case "td", "th": return (["td", "th"], ["tr", "table"])
+		case "option": return (["option"], ["select", "datalist", "optgroup"])
+		case _ where closesParagraph.contains(name):
+			return (["p"], ["button", "caption", "object", "table", "td", "th", "template"])
+		default: return nil
+		}
+	}
 	private static let rawTextElements: Set<String> = ["script", "style"]
 
 	mutating func run() {
@@ -115,7 +139,8 @@ private struct Repairer {
 	private mutating func startTag() -> Bool {
 		var position = index + 1
 		var name = readName(at: &position)
-		if !name.unicodeScalars.contains(where: { $0.properties.isLowercase }) { name = name.lowercased() }
+		let inForeign = open.contains { Self.foreignRoots.contains($0.lowercased()) }
+		if !inForeign { name = name.lowercased() }
 		var attributes: [(name: String, value: String?)] = []
 		var selfClosing = false
 		while true {
@@ -149,13 +174,15 @@ private struct Repairer {
 		index = position
 
 		let lowered = name.lowercased()
-		if Self.selfNesting.contains(lowered), open.last?.lowercased() == lowered {
-			output += "</\(open.removeLast())>"
+		if !inForeign, let implied = Self.impliedEnd(of: lowered) {
+			closeImplied(implied.targets, within: implied.boundaries)
 		}
 		output += "<\(name)"
+		let keepsCase = inForeign || Self.foreignRoots.contains(lowered)
 		var seen = Set<String>()
 		for attribute in attributes where Self.isXMLName(attribute.name) && seen.insert(attribute.name.lowercased()).inserted {
-			output += " \(attribute.name)=\"\(attributeValue(attribute.value ?? attribute.name))\""
+			let attributeName = keepsCase ? attribute.name : attribute.name.lowercased()
+			output += " \(attributeName)=\"\(attributeValue(attribute.value ?? attribute.name))\""
 		}
 		if selfClosing || Self.voidElements.contains(lowered) {
 			output += " />"
@@ -165,6 +192,19 @@ private struct Repairer {
 		open.append(name)
 		if Self.rawTextElements.contains(lowered) { rawText(until: lowered) }
 		return true
+	}
+
+	/// Closes the innermost open element named in `targets`, and everything open
+	/// inside it, unless one of `boundaries` is reached first.
+	private mutating func closeImplied(_ targets: Set<String>, within boundaries: Set<String>) {
+		for position in open.indices.reversed() {
+			let name = open[position].lowercased()
+			if targets.contains(name) {
+				while open.count > position { output += "</\(open.removeLast())>" }
+				return
+			}
+			if boundaries.contains(name) { return }
+		}
 	}
 
 	/// Escapes the content of a `<script>` or `<style>` up to its end tag.
