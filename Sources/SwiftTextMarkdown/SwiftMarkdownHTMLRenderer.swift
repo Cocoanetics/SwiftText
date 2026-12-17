@@ -41,6 +41,11 @@ public enum SwiftMarkdownHTMLRenderer {
 		/// routinely embeds HTML like `<p align="center"><img …></p>` or
 		/// `<details>`. cmark calls this mode "unsafe": only use it when the
 		/// output is sanitized or displayed without script execution.
+		///
+		/// Combined with ``xhtml``, the raw HTML is made well-formed XML on the
+		/// way through: void elements are self-closed, attribute values quoted,
+		/// unbalanced tags closed or dropped and HTML named character references
+		/// made numeric.
 		public static let passThroughRawHTML = Options(rawValue: 1 << 0)
 
 		/// Emits XHTML-serializable markup: void elements are self-closed
@@ -125,7 +130,8 @@ public enum SwiftMarkdownHTMLRenderer {
 		renderer.hasSharedCitationNumbers = citationNumbers != nil
 		let prepared = source.map { preservingAutolinkEntities(in: document, source: $0, options: options) } ?? document
 		renderer.visit(MarkdownAttributes.prepare(prepared))
-		return renderer.flush()
+		let html = renderer.flush()
+		return options.isSuperset(of: [.xhtml, .passThroughRawHTML]) ? XHTMLRepair.repair(html) : html
 	}
 }
 

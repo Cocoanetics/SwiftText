@@ -46,6 +46,8 @@ func string(_ file: EpubFile?) -> String {
 /// Asserts a string parses as well-formed XML.
 func expectWellFormedXML(_ xml: String, _ label: String, sourceLocation: SourceLocation = #_sourceLocation) {
 	let parser = XMLParser(data: Data(xml.utf8))
+	// Namespace-aware, as reading systems parse XHTML, so undeclared prefixes fail.
+	parser.shouldProcessNamespaces = true
 	let delegate = StrictXMLDelegate()
 	parser.delegate = delegate
 	let ok = parser.parse()
