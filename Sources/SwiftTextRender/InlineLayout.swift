@@ -27,6 +27,9 @@ extension LayoutEngine {
 		case spacer(InlineEdge)
 		case space(ComputedStyle)
 		case forcedBreak(ComputedStyle)
+		/// A `<wbr>`: the line may break here, between words that would
+		/// otherwise touch. It ends a word group and paints nothing.
+		case wrapOpportunity
 	}
 
 	/// One side's margin, border and padding of an inline box. Percentages
@@ -65,7 +68,7 @@ extension LayoutEngine {
 			switch token {
 			case .word(let word, _, _, _): bidiScalars.append(contentsOf: word.unicodeScalars)
 			case .checkbox, .image, .block: bidiScalars.append("\u{FFFC}")
-			case .spacer: bidiScalars.append("\u{200B}")
+			case .spacer, .wrapOpportunity: bidiScalars.append("\u{200B}")
 			case .space: bidiScalars.append(" ")
 			case .forcedBreak: bidiScalars.append("\n")
 			}
@@ -239,7 +242,184 @@ extension LayoutEngine {
 			penX += width
 		}
 
-		for (tokenIndex, token) in tokens.enumerated() {
+		/// Move past one side of an inline box. A start edge belongs to the
+		/// content after it, so a line that breaks before that content carries it.
+		func advance(past edge: InlineEdge, width: Double) {
+			penX += width
+			if edge.isLeading { leadingEdges += width }
+		}
+
+		/// Add measured text to the line, extending the last fragment where it
+		/// continues it in the same font and style.
+		func append(_ pieces: [TextPiece], of word: MeasuredWord) {
+			for piece in pieces {
+				leadingEdges = 0
+				if let last = fragments.indices.last,
+				   fragments[last].inlineControl == nil,
+				   !fragments[last].carriesPreservedWhitespace,
+				   !spaceBoundaries.contains(fragments.count),
+				   !piece.text.allSatisfy({ $0 == " " || $0 == "\t" }),
+				   fragments[last].font?.key == piece.font.key,
+				   fragments[last].style == word.style,
+				   fragments[last].href == word.href,
+				   fragments[last].decorations == word.decorations,
+				   fragments[last].bidiLevel == word.level,
+				   abs(fragments[last].x + fragments[last].width - penX) < 0.001 {
+					fragments[last].text += piece.text
+					fragments[last].width += piece.width
+					penX += piece.width
+					continue
+				}
+				var fragment = TextFragment(text: piece.text, style: word.style, x: penX, y: 0,
+				                            width: piece.width, baseline: 0, href: word.href,
+				                            bidiLevel: word.level, font: piece.font)
+				fragment.decorations = word.decorations
+				fragments.append(fragment)
+				penX += piece.width
+			}
+		}
+
+		/// Break a word group that does not fit. Each line takes as many of its
+		/// segments — the stretches between break opportunities — as fit, and a
+		/// line that ends at a hyphenation point gets a hyphen.
+		func breakWords(_ parts: [WordGroupPart], mayBreakBefore: Bool) {
+			let cut = WordGroupBreaks(parts, hyphenating: true)
+			let units = cut.units
+			let boundaries = cut.breaks.sorted() + [units.count]
+			let segmentStarts = [0] + boundaries.dropLast()
+			let segmentWidths = zip(segmentStarts, boundaries).map { start, end in
+				units[start ..< end].reduce(0) { $0 + $1.width }
+			}
+			// The hyphen each hyphenation point adds, set like the word it ends.
+			var hyphens: [Int: (piece: TextPiece, word: MeasuredWord)] = [:]
+			for (position, part) in cut.hyphenBreaks {
+				guard case .word(let word) = parts[part] else { continue }
+				hyphens[position] = (addedHyphen(for: word.style), word)
+			}
+			// Width of the hyphen a line needs when it ends after segment `index`.
+			func hyphenWidth(after index: Int) -> Double {
+				hyphens[boundaries[index]]?.piece.width ?? 0
+			}
+			var chunkText = ""
+			var chunkWidth = 0.0
+			var chunkFont: Font?
+			var chunkPart = 0
+			func flushChunk() {
+				guard let font = chunkFont, case .word(let word) = parts[chunkPart] else { return }
+				append([TextPiece(text: chunkText, font: font, width: chunkWidth)], of: word)
+				chunkText = ""
+				chunkWidth = 0
+				chunkFont = nil
+			}
+			// Where `overflow-wrap` or `word-break` allow it, a segment too wide
+			// for a line of its own breaks anywhere.
+			func breaksAnywhere(_ unit: WordGroupBreaks.Unit) -> Bool {
+				guard case .word(let word) = parts[unit.part], word.style.whiteSpace.wraps else { return false }
+				return word.style.overflowWrap != .normal || word.style.wordBreak == .breakWord
+					|| word.style.wordBreak == .breakAll
+			}
+			func appendUnits(_ slice: ArraySlice<WordGroupBreaks.Unit>) {
+				for unit in slice {
+					guard let font = unit.font else {
+						flushChunk()
+						if case .edge(let edge, _) = parts[unit.part] { advance(past: edge, width: unit.width) }
+						continue
+					}
+					if breaksAnywhere(unit),
+					   penX + chunkWidth + unit.width > contentWidth,
+					   !chunkText.isEmpty || !fragments.isEmpty {
+						flushChunk()
+						finishLine(isLast: false)
+					}
+					if let current = chunkFont, current.key != font.key || chunkPart != unit.part {
+						flushChunk()
+					}
+					chunkFont = font
+					chunkPart = unit.part
+					chunkText += unit.text
+					chunkWidth += unit.width
+				}
+				flushChunk()
+			}
+			var next = 0
+			while next < boundaries.count {
+				if next == 0, !fragments.isEmpty, let space = pendingSpace {
+					let width = spaceWidth(space)
+					let first = segmentWidths[0] + (boundaries.count > 1 ? hyphenWidth(after: 0) : 0)
+					if mayBreakBefore, penX + width + first > contentWidth {
+						finishLine(isLast: false)
+					} else {
+						penX += width
+						spaceBoundaries.insert(fragments.count)
+						pendingSpace = nil
+					}
+				}
+				// Take as many segments as fit on this line, leaving room for the
+				// hyphen when the line then ends inside the group.
+				var taken = next
+				var width = 0.0
+				while taken < boundaries.count {
+					width += segmentWidths[taken]
+					let tail = taken == boundaries.count - 1 ? 0 : hyphenWidth(after: taken)
+					if penX + width + tail > contentWidth { break }
+					taken += 1
+				}
+				if taken == next {
+					// Inside the group the line breaks at a break opportunity; before
+					// it, only where its first word wraps.
+					if !fragments.isEmpty, next > 0 || mayBreakBefore {
+						if next > 0, let hyphen = hyphens[boundaries[next - 1]] {
+							append([hyphen.piece], of: hyphen.word)
+						}
+						finishLine(isLast: false)
+						continue
+					}
+					taken = next + 1 // too wide for a line of its own: let it overflow
+				}
+				appendUnits(units[segmentStarts[next] ..< boundaries[taken - 1]])
+				next = taken
+			}
+		}
+
+		/// Place a word group (see `wordGroup`): whole where it fits after the
+		/// pending space, otherwise broken where its joined text may break.
+		func placeWords(_ group: Range<Int>) {
+			let parts: [WordGroupPart] = group.compactMap { index in
+				switch tokens[index] {
+				case .word(let text, let style, let href, let decorations):
+					return .word(measureWord(text, style: style, href: href, decorations: decorations,
+					                         level: wordLevel(index)))
+				case .spacer(let edge):
+					return .edge(edge, width: edge.width(percentageBasis: contentWidth))
+				default:
+					return nil
+				}
+			}
+			let wraps = parts.compactMap { part -> Bool? in
+				guard case .word(let word) = part else { return nil }
+				return word.style.whiteSpace.wraps
+			}
+			let space = pendingSpace.map(spaceWidth) ?? 0
+			if wraps.contains(true), penX + space + parts.reduce(0, { $0 + $1.width }) > contentWidth + 0.001 {
+				// Whether the line may break before the group is its first word's `white-space`.
+				breakWords(parts, mayBreakBefore: wraps.first ?? true)
+				return
+			}
+			if !fragments.isEmpty, let style = pendingSpace {
+				penX += spaceWidth(style)
+				spaceBoundaries.insert(fragments.count)
+				pendingSpace = nil
+			}
+			for part in parts {
+				switch part {
+				case .word(let word): append(word.pieces, of: word)
+				case .edge(let edge, let width): advance(past: edge, width: width)
+				}
+			}
+		}
+
+		var groupEnd = 0
+		for (tokenIndex, token) in tokens.enumerated() where tokenIndex >= groupEnd {
 			switch token {
 			case .space(let style):
 				if !fragments.isEmpty { pendingSpace = style }
@@ -274,216 +454,18 @@ extension LayoutEngine {
 				lineStyle.whiteSpace = box.style.whiteSpace
 				placeAtomic(.block(block, metrics, top: 0), width: metrics.width, style: lineStyle, href: nil, tokenIndex: tokenIndex)
 			case .spacer(let edge):
-				let width = edge.width(percentageBasis: contentWidth)
-				penX += width
-				if edge.isLeading { leadingEdges += width }
-			case .word(let sourceWord, let style, let href, let decorations):
-				// Soft hyphens are break opportunities, not glyphs: they leave the
-				// text and reappear as a visible hyphen where a line breaks at one.
-				let (rawWord, softHyphenBreaks) = removingSoftHyphens(from: sourceWord, style: style)
-				// Font resolution omits WORD JOINER. Retain its forbidden break offsets
-				// in the visible text so a range stays intact without painting the control.
-				var joinedOffsets = Set<Int>()
-				var visibleOffset = 0
-				for character in rawWord {
-					if character == "\u{2060}" {
-						joinedOffsets.insert(visibleOffset)
-					} else {
-						visibleOffset += 1
-					}
-				}
-				// Split the word into runs that share one font (font fallback), then
-				// shape each Arabic run into presentation forms. Shaping stays in
-				// logical order (one glyph per scalar) so the later bidi pass can
-				// reverse the run for visual order; only embedded fonts carry the
-				// presentation-form glyphs.
-				struct Piece { let text: String; let font: Font; let width: Double }
-				var pieces: [Piece] = []
-				var wordWidth = 0.0
-				for run in fonts.resolveRuns(rawWord, style: style) {
-					var text = run.text
-					if case .embedded(let embedded) = run.font, ArabicShaper.needsShaping(text) {
-						text = ArabicShaper.shape(text, hasForm: { embedded.hasGlyph(for: $0) })
-					}
-					// letter-spacing adds after every character of the run.
-					let width = run.font.width(of: text, size: style.fontSize)
-						+ style.letterSpacing * Double(text.unicodeScalars.count)
-					pieces.append(Piece(text: text, font: run.font, width: width))
-					wordWidth += width
-				}
-				let level = wordLevel(tokenIndex)
-				func append(_ pieces: [Piece]) {
-					for piece in pieces {
-						leadingEdges = 0
-						if let last = fragments.indices.last,
-						   fragments[last].inlineControl == nil,
-						   !fragments[last].carriesPreservedWhitespace,
-						   !spaceBoundaries.contains(fragments.count),
-						   !piece.text.allSatisfy({ $0 == " " || $0 == "\t" }),
-						   fragments[last].font?.key == piece.font.key,
-						   fragments[last].style == style,
-						   fragments[last].href == href,
-						   fragments[last].decorations == decorations,
-						   fragments[last].bidiLevel == level,
-						   abs(fragments[last].x + fragments[last].width - penX) < 0.001 {
-							fragments[last].text += piece.text
-							fragments[last].width += piece.width
-							penX += piece.width
-							continue
-						}
-						var fragment = TextFragment(text: piece.text, style: style, x: penX, y: 0,
-						                            width: piece.width, baseline: 0, href: href,
-						                            bidiLevel: level, font: piece.font)
-						fragment.decorations = decorations
-						fragments.append(fragment)
-						penX += piece.width
-					}
-				}
-				func gap(_ spaceStyle: ComputedStyle) -> Double {
-					// word-spacing adds to each inter-word space.
-					fonts.font(for: spaceStyle).width(of: " ", size: spaceStyle.fontSize) + spaceStyle.wordSpacing
-				}
-				func appendWithBreaks(_ pieces: [Piece], preferringSoftBreaks: Bool, breakingAnywhere: Bool) {
-					let units = pieces.flatMap { piece in
-						piece.text.map { character in
-							let text = String(character)
-							let width = piece.font.width(of: text, size: style.fontSize)
-								+ style.letterSpacing * Double(text.unicodeScalars.count)
-							return Piece(text: text, font: piece.font, width: width)
-						}
-					}
-					var preferredBreaks = Set<Int>()
-					var hyphenBreaks = Set<Int>()
-					if preferringSoftBreaks {
-						let word = pieces.map(\.text).joined()
-						let utf16BreakOffsets = preferredLineBreakOffsets(in: word)
-						var utf16Offset = 0
-						for (offset, unit) in units.enumerated() {
-							utf16Offset += unit.text.utf16.count
-							if utf16BreakOffsets.contains(utf16Offset) {
-								preferredBreaks.insert(offset + 1)
-							}
-						}
-						// Where a line may end with a hyphen added: soft hyphens, plus
-						// the language's pattern break points under `hyphens: auto`.
-						hyphenBreaks = softHyphenBreaks
-						if style.hyphens == .auto, let hyphenator = Hyphenator.forLanguage(style.language) {
-							hyphenBreaks.formUnion(hyphenator.breakOffsets(in: word))
-						}
-						hyphenBreaks.subtract(preferredBreaks)
-						hyphenBreaks = hyphenBreaks.filter { $0 > 0 && $0 < units.count }
-						hyphenBreaks.subtract(joinedOffsets)
-						preferredBreaks.formUnion(hyphenBreaks)
-						preferredBreaks.subtract(joinedOffsets)
-					}
-					var chunkText = ""
-					var chunkWidth = 0.0
-					var chunkFont: Font?
-					func flushChunk() {
-						guard let font = chunkFont else { return }
-						append([Piece(text: chunkText, font: font, width: chunkWidth)])
-						chunkText = ""
-						chunkWidth = 0
-						chunkFont = nil
-					}
-					func appendUnits(_ units: ArraySlice<Piece>, breakingAnywhere: Bool) {
-						for unit in units {
-							if breakingAnywhere,
-							   penX + chunkWidth + unit.width > contentWidth,
-							   !chunkText.isEmpty || !fragments.isEmpty {
-								flushChunk()
-								finishLine(isLast: false)
-							}
-							if let font = chunkFont, font.key != unit.font.key {
-								flushChunk()
-							}
-							chunkFont = unit.font
-							chunkText += unit.text
-							chunkWidth += unit.width
-						}
-						flushChunk()
-					}
-					let boundaries = preferredBreaks.sorted() + [units.count]
-					let segmentStarts = [0] + boundaries.dropLast()
-					let segmentWidths = zip(segmentStarts, boundaries).map { start, end in
-						units[start ..< end].reduce(0) { $0 + $1.width }
-					}
-					// The inserted hyphen goes through font fallback like any other character.
-					let hyphenFont = fonts.resolveRuns("-", style: style).first?.font ?? fonts.font(for: style)
-					// Width of the hyphen a line needs when it ends after segment `index`.
-					func hyphenWidth(after index: Int) -> Double {
-						guard hyphenBreaks.contains(boundaries[index]) else { return 0 }
-						return hyphenFont.width(of: "-", size: style.fontSize) + style.letterSpacing
-					}
-					var next = 0
-					while next < boundaries.count {
-						if next == 0, !fragments.isEmpty, let space = pendingSpace {
-							let width = gap(space)
-							let first = segmentWidths[0] + (boundaries.count > 1 ? hyphenWidth(after: 0) : 0)
-							if penX + width + first > contentWidth {
-								finishLine(isLast: false)
-							} else {
-								penX += width
-								spaceBoundaries.insert(fragments.count)
-								pendingSpace = nil
-							}
-						}
-						// Take as many segments as fit on this line, leaving room for the
-						// hyphen when the line then ends inside the word.
-						var taken = next
-						var width = 0.0
-						while taken < boundaries.count {
-							width += segmentWidths[taken]
-							let tail = taken == boundaries.count - 1 ? 0 : hyphenWidth(after: taken)
-							if penX + width + tail > contentWidth { break }
-							taken += 1
-						}
-						if taken == next {
-							if !fragments.isEmpty {
-								if next > 0, hyphenBreaks.contains(boundaries[next - 1]) {
-									append([Piece(text: "-", font: hyphenFont, width: hyphenWidth(after: next - 1))])
-								}
-								finishLine(isLast: false)
-								continue
-							}
-							taken = next + 1 // too wide for a line of its own: let it overflow
-						}
-						appendUnits(units[segmentStarts[next] ..< boundaries[taken - 1]], breakingAnywhere: breakingAnywhere)
-						next = taken
-					}
-				}
-				let spaceWidth = pendingSpace.map(gap) ?? 0
-
-				let wraps = style.whiteSpace.wraps
-				let breaksAnywhere = style.overflowWrap != .normal || style.wordBreak == .breakWord
-				if wraps && style.wordBreak == .breakAll {
-					if !fragments.isEmpty, let space = pendingSpace {
-						let width = gap(space)
-						if penX + width > contentWidth {
-							finishLine(isLast: false)
-						} else {
-							penX += width
-							spaceBoundaries.insert(fragments.count)
-							pendingSpace = nil
-						}
-					}
-					if penX + wordWidth > contentWidth {
-						appendWithBreaks(pieces, preferringSoftBreaks: false, breakingAnywhere: true)
-					} else {
-						append(pieces)
-					}
+				if let group = Self.wordGroup(in: tokens, from: tokenIndex) {
+					placeWords(group)
+					groupEnd = group.upperBound
 				} else {
-					if !wraps || penX + spaceWidth + wordWidth <= contentWidth + 0.001 {
-						if !fragments.isEmpty, let space = pendingSpace {
-							penX += gap(space)
-							spaceBoundaries.insert(fragments.count)
-							pendingSpace = nil
-						}
-						append(pieces)
-					} else {
-						appendWithBreaks(pieces, preferringSoftBreaks: true, breakingAnywhere: breaksAnywhere)
-					}
+					advance(past: edge, width: edge.width(percentageBasis: contentWidth))
 				}
+			case .word:
+				let group = Self.wordGroup(in: tokens, from: tokenIndex) ?? tokenIndex ..< tokenIndex + 1
+				placeWords(group)
+				groupEnd = group.upperBound
+			case .wrapOpportunity:
+				break // The word group before it has ended: the next may start a line.
 			}
 		}
 		finishLine(isLast: true)
@@ -492,9 +474,55 @@ extension LayoutEngine {
 		return lineTop - contentTop
 	}
 
+	/// Measure a word token for the line.
+	func measureWord(_ word: String, style: ComputedStyle, href: String? = nil,
+	                 decorations: TextDecorationRuns = TextDecorationRuns(), level: UInt8 = 0) -> MeasuredWord {
+		// Soft hyphens are break opportunities, not glyphs: they leave the
+		// text and reappear as a visible hyphen where a line breaks at one.
+		let (rawWord, softHyphenBreaks) = removingSoftHyphens(from: word, style: style)
+		// Font resolution omits WORD JOINER. Retain its forbidden break offsets
+		// in the visible text so a range stays intact without painting the control.
+		var joinedOffsets = Set<Int>()
+		var visibleOffset = 0
+		for character in rawWord {
+			if character == "\u{2060}" {
+				joinedOffsets.insert(visibleOffset)
+			} else {
+				visibleOffset += 1
+			}
+		}
+		// Split the word into runs that share one font (font fallback), then
+		// shape each Arabic run into presentation forms. Shaping stays in
+		// logical order (one glyph per scalar) so the later bidi pass can
+		// reverse the run for visual order; only embedded fonts carry the
+		// presentation-form glyphs.
+		var pieces: [TextPiece] = []
+		for run in fonts.resolveRuns(rawWord, style: style) {
+			var text = run.text
+			if case .embedded(let embedded) = run.font, ArabicShaper.needsShaping(text) {
+				text = ArabicShaper.shape(text, hasForm: { embedded.hasGlyph(for: $0) })
+			}
+			// letter-spacing adds after every character of the run.
+			let width = run.font.width(of: text, size: style.fontSize)
+				+ style.letterSpacing * Double(text.unicodeScalars.count)
+			pieces.append(TextPiece(text: text, font: run.font, width: width))
+		}
+		return MeasuredWord(style: style, href: href, decorations: decorations, level: level, pieces: pieces,
+		                    softHyphenBreaks: softHyphenBreaks, joinedOffsets: joinedOffsets)
+	}
+
+	/// The hyphen added where a line breaks inside a word set in `style`. It
+	/// goes through font fallback like any other character.
+	func addedHyphen(for style: ComputedStyle) -> TextPiece {
+		let font = fonts.resolveRuns("-", style: style).first?.font ?? fonts.font(for: style)
+		return TextPiece(text: "-", font: font, width: font.width(of: "-", size: style.fontSize) + style.letterSpacing)
+	}
+
 	/// Strips U+00AD from a word and reports the character offsets it marked.
 /// Under `hyphens: none` the soft hyphens are dropped without marking
-/// anything, since they must not break the word.
+/// anything, since they must not break the word. One that opens the word
+/// marks offset 0: where the word continues a word group, the line may
+/// break before it.
 private func removingSoftHyphens(from word: String, style: ComputedStyle) -> (word: String, breaks: Set<Int>) {
 	guard word.unicodeScalars.contains("\u{00AD}") else { return (word, []) }
 	var cleaned = ""
@@ -502,7 +530,7 @@ private func removingSoftHyphens(from word: String, style: ComputedStyle) -> (wo
 	var count = 0
 	for character in word {
 		if character == "\u{00AD}" {
-			if style.hyphens != .none, count > 0 { breaks.insert(count) }
+			if style.hyphens != .none { breaks.insert(count) }
 		} else {
 			cleaned.append(character)
 			if character != "\u{2060}" { count += 1 }
@@ -578,6 +606,11 @@ func collectInline(_ box: Box, into tokens: inout [InlineToken], href: String?, 
 			if inline.element?.localName == "br" {
 				tokens.append(.forcedBreak(inline.style))
 				return
+			}
+			// A <wbr> lets the line break between the words around it. Any
+			// content a parser nested inside it still follows.
+			if inline.element?.localName == "wbr" {
+				tokens.append(.wrapOpportunity)
 			}
 			// Checkboxes are replaced inline content: reserve a one-em square and
 			// paint it directly rather than relying on a font's symbol coverage.

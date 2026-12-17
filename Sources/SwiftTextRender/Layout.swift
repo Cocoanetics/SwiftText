@@ -845,6 +845,8 @@ public final class LayoutEngine {
 				lineWidth += inlineTextWidth(word, style: style)
 				hasContent = true
 				pendingSpace = nil
+			case .wrapOpportunity:
+				break // No width, and nothing wraps here.
 			}
 		}
 		return max(maximum, lineWidth)
@@ -873,7 +875,22 @@ public final class LayoutEngine {
 			}
 			pendingSpace = nil
 		}
-		for token in tokens {
+		/// A word group (see `wordGroup`) breaks before it where its first word
+		/// wraps, and inside it only where its joined text may.
+		func addWords(_ group: Range<Int>) {
+			let wraps = tokens[group].lazy.compactMap { token -> Bool? in
+				guard case .word(_, let style, _, _) = token else { return nil }
+				return style.whiteSpace.wraps
+			}.first
+			prepareContent(wrapping: wraps ?? true)
+			beginContent()
+			for (index, width) in minContentSegments(of: tokens[group]).enumerated() {
+				if index > 0 { finishRun() }
+				runWidth += width
+			}
+		}
+		var groupEnd = 0
+		for (index, token) in tokens.enumerated() where index >= groupEnd {
 			switch token {
 			case .space(let style):
 				if hasContent { pendingSpace = style }
@@ -906,14 +923,18 @@ public final class LayoutEngine {
 				finishRun()
 				hasContent = false
 			case .spacer(let edge):
-				runWidth += edge.width(percentageBasis: 0)
-			case .word(let word, let style, _, _):
-				prepareContent(wrapping: style.whiteSpace.wraps)
-				beginContent()
-				for (index, width) in minContentSegments(of: word, style: style).enumerated() {
-					if index > 0 { finishRun() }
-					runWidth += width
+				if let group = Self.wordGroup(in: tokens, from: index) {
+					addWords(group)
+					groupEnd = group.upperBound
+				} else {
+					runWidth += edge.width(percentageBasis: 0)
 				}
+			case .word:
+				let group = Self.wordGroup(in: tokens, from: index) ?? index ..< index + 1
+				addWords(group)
+				groupEnd = group.upperBound
+			case .wrapOpportunity:
+				break // The word group after it breaks before it (see `addWords`).
 			}
 		}
 		finishRun()
@@ -927,23 +948,25 @@ public final class LayoutEngine {
 		}
 	}
 
-	private func minContentSegments(of word: String, style: ComputedStyle) -> [Double] {
-		guard style.whiteSpace.wraps else { return [inlineTextWidth(word, style: style)] }
-		if style.wordBreak == .breakAll || style.overflowWrap == .anywhere {
-			return word.map { inlineTextWidth(String($0), style: style) }
+	/// The widths a word group breaks into for its min-content size: where its
+	/// joined text may break, and between any two characters before text under
+	/// `word-break: break-all` or `overflow-wrap: anywhere` (see
+	/// `WordGroupBreaks`). A line ending at a soft hyphen takes the hyphen too.
+	private func minContentSegments(of group: ArraySlice<InlineToken>) -> [Double] {
+		let parts: [WordGroupPart] = group.compactMap { token in
+			switch token {
+			case .word(let word, let style, _, _): return .word(measureWord(word, style: style))
+			case .spacer(let edge): return .edge(edge, width: edge.width(percentageBasis: 0))
+			default: return nil
+			}
 		}
-
-		let breaks = preferredLineBreakOffsets(in: word).sorted()
-		guard !breaks.isEmpty else { return [inlineTextWidth(word, style: style)] }
-		var widths: [Double] = []
-		var start = word.startIndex
-		for offset in breaks {
-			let end = String.Index(utf16Offset: offset, in: word)
-			widths.append(inlineTextWidth(String(word[start ..< end]), style: style))
-			start = end
+		let cut = WordGroupBreaks(parts, hyphenating: false, breakingAnywhere: true)
+		let boundaries = cut.breaks.sorted() + [cut.units.count]
+		return zip([0] + boundaries.dropLast(), boundaries).map { start, end in
+			let width = cut.units[start ..< end].reduce(0) { $0 + $1.width }
+			guard let part = cut.hyphenBreaks[end], case .word(let word) = parts[part] else { return width }
+			return width + addedHyphen(for: word.style).width
 		}
-		widths.append(inlineTextWidth(String(word[start...]), style: style))
-		return widths
 	}
 
 	/// Give table rows and row-group boxes bounds that contain their laid-out
