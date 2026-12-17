@@ -17,7 +17,20 @@ struct XHTMLRepairTests {
 		#expect(XHTMLRepair.repair(#"<Img Src="c.png" Alt="C">"#) == #"<img src="c.png" alt="C" />"#)
 		// SVG and MathML names are case-sensitive and keep their case.
 		#expect(XHTMLRepair.repair(#"<SVG viewBox="0 0 1 1"><linearGradient gradientUnits=a /></SVG>"#)
-			== #"<svg viewBox="0 0 1 1"><linearGradient gradientUnits="a" /></svg>"#)
+			== #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><linearGradient gradientUnits="a" /></svg>"#)
+	}
+
+	@Test func namespaces() {
+		// Foreign roots get the namespace the HTML parser would assign, xlink gets declared.
+		#expect(XHTMLRepair.repair(##"<svg viewBox="0 0 10 10"><use xlink:href="#a"/></svg>"##)
+			== ##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><use xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="#a" /></svg>"##)
+		#expect(XHTMLRepair.repair("<math><mi>x</mi></math>") == #"<math xmlns="http://www.w3.org/1998/Math/MathML"><mi>x</mi></math>"#)
+		// An explicit namespace and declared prefixes are kept.
+		#expect(XHTMLRepair.repair(#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><a xlink:href="u">l</a></svg>"#)
+			== #"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><a xlink:href="u">l</a></svg>"#)
+		// Undeclared prefixes are dropped: an element's tags (not its content), and attributes.
+		#expect(XHTMLRepair.repair(#"<p o:x="1" xml:lang="de" epub:type="z">a<o:p></o:p>b<o:p/></p>"#)
+			== #"<p xml:lang="de" epub:type="z">ab</p>"#)
 	}
 
 	@Test func unbalancedTags() {

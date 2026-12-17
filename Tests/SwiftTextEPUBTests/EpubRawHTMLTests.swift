@@ -26,6 +26,10 @@ struct EpubRawHTMLTests {
 
 		<!-- a -- comment -->
 
+		<svg viewBox="0 0 10 10"><use xlink:href="#a"/></svg>
+
+		<p class="word">Pasted<o:p></o:p> text</p>
+
 		[^n]: A <sup>note</sup>.
 		"""
 
@@ -43,6 +47,13 @@ struct EpubRawHTMLTests {
 		#expect(chapter.contains("<p>One</p><p>Two &#160;&amp;bogus; &amp; a &amp; b"))
 		#expect(chapter.contains("<!-- a - - comment -->"))
 		#expect(chapter.contains("<sup>note</sup>"))
+		#expect(chapter.contains(#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">"#))
+		#expect(chapter.contains(##"xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="#a""##))
+		// Word's `o:` prefix is undeclared: its tags go, the content stays.
+		#expect(chapter.contains(#"<p class="word">Pasted text</p>"#))
+		// A chapter with inline SVG declares it in the manifest.
+		#expect(string(file(files, "OEBPS/content.opf")).contains(
+			#"<item id="ch001" href="text/ch001.xhtml" media-type="application/xhtml+xml" properties="svg"/>"#))
 		expectWellFormedXML(chapter, "chapter with raw HTML")
 	}
 
@@ -59,6 +70,10 @@ struct EpubRawHTMLTests {
 			<div class="box">
 
 			Press <kbd>K</kbd> and read<br>on &mdash; *really*.
+
+			<svg viewBox="0 0 10 10" width="10" height="10"><defs><circle id="c" r="4" cx="5" cy="5"/></defs><use xlink:href="#c"/></svg>
+
+			<p>Word<o:p></o:p> paste</p>
 
 			</div>
 			"""

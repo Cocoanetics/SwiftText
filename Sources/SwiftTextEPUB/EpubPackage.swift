@@ -304,6 +304,20 @@ enum EpubPackageBuilder {
 		return trimmed
 	}
 
+	/// The manifest properties a content document needs for what raw HTML put in
+	/// its body: `mathml`, `scripted` (scripts and forms) and `svg`. Text is
+	/// escaped, so only real start tags match.
+	private static func contentProperties(of body: String) -> [String] {
+		func has(_ element: String) -> Bool {
+			body.range(of: "<\(element)[\\s/>]", options: .regularExpression) != nil
+		}
+		var properties: [String] = []
+		if has("math") { properties.append("mathml") }
+		if has("script") || has("form") { properties.append("scripted") }
+		if has("svg") { properties.append("svg") }
+		return properties
+	}
+
 	/// The accessibility properties, each on its own line, or empty when none are set.
 	private static func accessibilityMetadata(_ accessibility: EpubMetadata.Accessibility) -> String {
 		var meta = ""
@@ -392,7 +406,9 @@ enum EpubPackageBuilder {
 		}
 		manifest += "    <item id=\"titlepage\" href=\"text/titlepage.xhtml\" media-type=\"application/xhtml+xml\"/>\n"
 		for chapter in chapters {
-			manifest += "    <item id=\"\(chapter.id)\" href=\"text/\(chapter.id).xhtml\" media-type=\"application/xhtml+xml\"/>\n"
+			let properties = contentProperties(of: chapter.bodyXHTML)
+			let attribute = properties.isEmpty ? "" : " properties=\"\(properties.joined(separator: " "))\""
+			manifest += "    <item id=\"\(chapter.id)\" href=\"text/\(chapter.id).xhtml\" media-type=\"application/xhtml+xml\"\(attribute)/>\n"
 		}
 
 		// Spine: cover, title page, nav (unless the contents page is left to the

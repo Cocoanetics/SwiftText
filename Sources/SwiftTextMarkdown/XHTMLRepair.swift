@@ -13,6 +13,10 @@ import Foundation
 ///
 /// - HTML element and attribute names are lowercased, as XHTML is case-sensitive;
 ///   names inside `<svg>` and `<math>` keep their case (`viewBox`);
+/// - an `<svg>` or `<math>` without `xmlns` gets its namespace, as the HTML
+///   parser assigns it, and an `xlink:` attribute gets `xmlns:xlink`; other
+///   names with a prefix that isn't declared are dropped (an element's tags,
+///   not its content), as is anything namespace-aware XML parsing would reject;
 /// - void elements (`<br>`, `<img …>`) are self-closed, unquoted attribute values
 ///   are quoted and attributes without a value take their XHTML form
 ///   (`hidden="hidden"`);
@@ -42,6 +46,8 @@ private struct Repairer {
 	var output = ""
 	/// Elements opened and not yet closed, innermost last, as written.
 	var open: [String] = []
+	/// The namespace prefixes each element in `open` declares.
+	var declaredPrefixes: [Set<String>] = []
 
 	init(input: [Unicode.Scalar]) {
 		self.input = input
@@ -51,6 +57,11 @@ private struct Repairer {
 		"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"
 	]
 	private static let foreignRoots: Set<String> = ["svg", "math"]
+	private static let foreignNamespaces = ["svg": "http://www.w3.org/2000/svg", "math": "http://www.w3.org/1998/Math/MathML"]
+	private static let xlinkNamespace = "http://www.w3.org/1999/xlink"
+	/// Prefixes usable without a declaration in the fragment: `xml` and `xmlns`
+	/// are built in, and EPUB content documents declare `epub` on their root.
+	private static let predeclaredPrefixes: Set<String> = ["xml", "xmlns", "epub"]
 	/// Start tags that close an open paragraph.
 	private static let closesParagraph: Set<String> = [
 		"address", "article", "aside", "blockquote", "details", "dialog", "div", "dl", "fieldset", "figcaption", "figure",
@@ -91,7 +102,12 @@ private struct Repairer {
 				index += 1
 			}
 		}
-		while let name = open.popLast() { output += "</\(name)>" }
+		while !open.isEmpty { output += "</\(popOpen())>" }
+	}
+
+	private mutating func popOpen() -> String {
+		declaredPrefixes.removeLast()
+		return open.removeLast()
 	}
 
 	// MARK: - Markup
@@ -132,7 +148,7 @@ private struct Repairer {
 		index = end + 1
 		let lowered = name.lowercased()
 		guard let match = open.lastIndex(where: { $0.lowercased() == lowered }) else { return true }
-		while open.count > match { output += "</\(open.removeLast())>" }
+		while open.count > match { output += "</\(popOpen())>" }
 		return true
 	}
 
@@ -174,15 +190,33 @@ private struct Repairer {
 		index = position
 
 		let lowered = name.lowercased()
+		let keepsCase = inForeign || Self.foreignRoots.contains(lowered)
+		var seen = Set<String>()
+		attributes = attributes.compactMap { attribute in
+			guard Self.isXMLName(attribute.name) else { return nil }
+			let attributeName = keepsCase ? attribute.name : attribute.name.lowercased()
+			return seen.insert(attribute.name.lowercased()).inserted ? (name: attributeName, value: attribute.value) : nil
+		}
+		let declared = Set(attributes.compactMap { Self.prefix(of: $0.name) == "xmlns" ? String($0.name.dropFirst(6)) : nil })
+		let inScope = declaredPrefixes.reduce(Self.predeclaredPrefixes.union(declared)) { $0.union($1) }
+		// An element in an undeclared namespace has no meaning here; keep its content.
+		if let prefix = Self.prefix(of: name), !inScope.contains(prefix) { return true }
+
 		if !inForeign, let implied = Self.impliedEnd(of: lowered) {
 			closeImplied(implied.targets, within: implied.boundaries)
 		}
 		output += "<\(name)"
-		let keepsCase = inForeign || Self.foreignRoots.contains(lowered)
-		var seen = Set<String>()
-		for attribute in attributes where Self.isXMLName(attribute.name) && seen.insert(attribute.name.lowercased()).inserted {
-			let attributeName = keepsCase ? attribute.name : attribute.name.lowercased()
-			output += " \(attributeName)=\"\(attributeValue(attribute.value ?? attribute.name))\""
+		if !inForeign, let namespace = Self.foreignNamespaces[lowered], !attributes.contains(where: { $0.name == "xmlns" }) {
+			output += " xmlns=\"\(namespace)\""
+		}
+		var addedXlink = false
+		for attribute in attributes {
+			if let prefix = Self.prefix(of: attribute.name), !inScope.contains(prefix) {
+				guard prefix == "xlink" else { continue }
+				if !addedXlink { output += " xmlns:xlink=\"\(Self.xlinkNamespace)\"" }
+				addedXlink = true
+			}
+			output += " \(attribute.name)=\"\(attributeValue(attribute.value ?? attribute.name))\""
 		}
 		if selfClosing || Self.voidElements.contains(lowered) {
 			output += " />"
@@ -190,6 +224,7 @@ private struct Repairer {
 		}
 		output += ">"
 		open.append(name)
+		declaredPrefixes.append(addedXlink ? declared.union(["xlink"]) : declared)
 		if Self.rawTextElements.contains(lowered) { rawText(until: lowered) }
 		return true
 	}
@@ -200,7 +235,7 @@ private struct Repairer {
 		for position in open.indices.reversed() {
 			let name = open[position].lowercased()
 			if targets.contains(name) {
-				while open.count > position { output += "</\(open.removeLast())>" }
+				while open.count > position { output += "</\(popOpen())>" }
 				return
 			}
 			if boundaries.contains(name) { return }
@@ -284,6 +319,12 @@ private struct Repairer {
 
 	private static func endsAttributeName(_ scalar: Unicode.Scalar) -> Bool {
 		scalar.properties.isWhitespace || "/>=\"'<".unicodeScalars.contains(scalar)
+	}
+
+	/// The namespace prefix of a qualified name, `nil` for an unprefixed one.
+	private static func prefix(of name: String) -> String? {
+		guard let colon = name.firstIndex(of: ":") else { return nil }
+		return String(name[..<colon])
 	}
 
 	private static func isXMLName(_ name: String) -> Bool {
