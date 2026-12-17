@@ -220,13 +220,17 @@ public enum BoxTreeBuilder {
 		warningHandler: ((String) -> Void)?
 	) -> DecodedImage {
 		let source = rawSource?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+		let svgWarning: ((String) -> Void)? = warningHandler.map { handler in
+			let context = source.hasPrefix("data:") ? "image data URI" : "image source '\(source)'"
+			return { handler("\(context): \($0)") }
+		}
 		guard !source.isEmpty else {
 			warningHandler?("an <img> element has no source; rendering a placeholder")
 			return missingImagePlaceholder()
 		}
 
 		if source.hasPrefix("data:") {
-			guard let image = ImageDecoder.decode(dataURI: source, warningHandler: warningHandler) else {
+			guard let image = ImageDecoder.decode(dataURI: source, warningHandler: svgWarning) else {
 				warningHandler?("image data URI could not be decoded; rendering a placeholder")
 				return missingImagePlaceholder()
 			}
@@ -258,7 +262,7 @@ public enum BoxTreeBuilder {
 			}
 		}
 
-		guard let image = ImageDecoder.decode(data, warningHandler: warningHandler) else {
+		guard let image = ImageDecoder.decode(data, warningHandler: svgWarning) else {
 			warningHandler?("image source '\(source)' has an unsupported format; rendering a placeholder")
 			return missingImagePlaceholder()
 		}
@@ -287,8 +291,12 @@ public enum BoxTreeBuilder {
 			return node
 		}
 		let color = element.computedStyle.color
+		let svgWarning: ((String) -> Void)? = warningHandler.map { handler in
+			let context = element.attributeValue("id").map { "inline <svg id='\($0)'>" } ?? "inline <svg>"
+			return { handler("\(context): \($0)") }
+		}
 		guard let root = xml(element, depth: 0),
-		      let image = SVGImage.decode(root, warningHandler: warningHandler, usesCSSViewport: true,
+		      let image = SVGImage.decode(root, warningHandler: svgWarning, usesCSSViewport: true,
 		                                  inheritedColor: SVGColor(red: color.red, green: color.green, blue: color.blue)) else {
 			warningHandler?("inline <svg> could not be decoded; rendering a placeholder")
 			return missingImagePlaceholder()

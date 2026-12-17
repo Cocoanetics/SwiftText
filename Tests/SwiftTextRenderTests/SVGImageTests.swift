@@ -142,6 +142,23 @@ struct SVGImageTests {
 
 	// MARK: - Rendering
 
+	@Test("SVG metadata and inline box CSS do not produce unsupported warnings", arguments: [false, true])
+	func harmlessSVGFeatures(referenced: Bool) async throws {
+		let svg = """
+		<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xml:space="preserve"
+		version="1.1" focusable="false" viewBox="0 0 100 100"
+		style="enable-background:new 0 0 100 100;vertical-align:middle;margin-right:4px;max-width:100%;min-width:10px">
+		<rect width="100" height="100" fill="red"/></svg>
+		"""
+		let html = referenced ? #"<img src="data:image/svg+xml;base64,\#(Data(svg.utf8).base64EncodedString())">"# : svg
+		var warnings: [String] = []
+		let pdf = try await HTMLRenderer.renderPDF(html: html, warningHandler: { warnings.append($0) })
+		#expect(warnings.isEmpty)
+		#if canImport(CoreGraphics)
+		#expect(try redBounds(in: pdf).count > 5_000)
+		#endif
+	}
+
 	@Test("Inline SVG keeps intrinsic dimensions and CSS sizing", arguments: [
 		(#"width="100" height="50""#, "", 100.0, 50.0),
 		(#"viewBox="10 20 100 50""#, "", 100.0, 50.0),
@@ -174,13 +191,14 @@ struct SVGImageTests {
 
 	@Test("Unsupported SVG elements and paints warn while supported shapes render", arguments: [false, true])
 	func unsupportedFeatures(referenced: Bool) async throws {
-		let svg = ##"<svg width="100" height="100"><text>Unsupported text</text><rect width="100" height="100" fill="#d00000" filter="url(#blur)"/><circle r="5" fill="url(#gradient)"/></svg>"##
+		let svg = ##"<svg id="mark" width="100" height="100"><text>Unsupported text</text><rect width="100" height="100" fill="#d00000" filter="url(#blur)"/><circle r="5" fill="url(#gradient)"/></svg>"##
 		let html = referenced ? #"<img src="data:image/svg+xml;base64,\#(Data(svg.utf8).base64EncodedString())">"# : svg
 		var warnings: [String] = []
 		let pdf = try await HTMLRenderer.renderPDF(html: html, warningHandler: { warnings.append($0) })
 		#expect(warnings.contains { $0.contains("<text>") })
 		#expect(warnings.contains { $0.contains("'filter'") })
 		#expect(warnings.contains { $0.contains("paint server 'fill'") })
+		#expect(warnings.allSatisfy { $0.contains(referenced ? "image data URI" : "inline <svg id='mark'>") })
 		#if canImport(CoreGraphics)
 		let square = try redBounds(in: pdf)
 		#expect(square.width == 75 && square.height == 75)
@@ -226,10 +244,12 @@ struct SVGImageTests {
 		("width:100px;height:100px;min-width:200px", true)
 	])
 	func cssViewport(css: String, block: Bool) async throws {
+		var warnings: [String] = []
 		let pdf = try await HTMLRenderer.renderPDF(html: """
 		<div style="width:400px"><svg viewBox="0 0 100 100" style="\(css);display:\(block ? "block" : "inline")">
 		<circle cx="50" cy="50" r="40" fill="red"/></svg></div>
-		""")
+		""", warningHandler: { warnings.append($0) })
+		#expect(warnings.isEmpty)
 		let circle = try redBounds(in: pdf)
 		#expect(abs(circle.width - 60) <= 1)
 		#expect(abs(circle.height - 60) <= 1)

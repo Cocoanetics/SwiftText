@@ -62,22 +62,21 @@ enum SVGImage {
 	/// drawing the supported paths even when another part needs a fuller engine.
 	private static func unsupportedFeatures(in root: SVGXMLElement) -> Set<String> {
 		let elements: Set<String> = ["svg", "g", "a", "rect", "circle", "ellipse", "line", "polyline", "polygon", "path", "defs", "title", "desc", "metadata"]
-		let attributes: Set<String> = [
-			"width", "height", "viewBox", "preserveAspectRatio", "xmlns", "id", "class", "style", "role",
-			"x", "y", "cx", "cy", "r", "rx", "ry", "x1", "y1", "x2", "y2", "points", "d",
-			"transform", "display", "visibility", "opacity", "color", "fill", "fill-opacity", "fill-rule",
-			"stroke", "stroke-opacity", "stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit",
-			"stroke-dasharray", "stroke-dashoffset", "href"
+		// Diagnose rendering features we omit, rather than treating every
+		// unknown attribute (including export metadata and HTML CSS) as one.
+		let omittedProperties: Set<String> = [
+			"filter", "clip-path", "mask", "marker", "marker-start", "marker-mid", "marker-end",
+			"vector-effect", "paint-order", "mix-blend-mode", "isolation", "stroke-alignment"
 		]
 		var features: Set<String> = []
 		func visit(_ node: SVGXMLElement, depth: Int) {
 			guard depth < SVGXML.maxDepth else { return }
 			if !elements.contains(node.name) { features.insert("<\(node.name)>") }
-			if ["title", "desc", "metadata"].contains(node.name) { return }
+			if ["defs", "title", "desc", "metadata"].contains(node.name) { return }
 			if node.name == "svg", depth > 0 { features.insert("nested <svg> viewport") }
 			let properties = SVGTree.properties(of: node)
 			for (key, value) in properties {
-				if !attributes.contains(key), !key.hasPrefix("aria-"), !key.hasPrefix("data-") {
+				if omittedProperties.contains(key), !["none", "normal", "auto"].contains(value.trimmingCharacters(in: .whitespaces).lowercased()) {
 					features.insert("'\(key)'")
 				}
 				if ["fill", "stroke"].contains(key), value.contains("url(") { features.insert("paint server '\(key)'") }
