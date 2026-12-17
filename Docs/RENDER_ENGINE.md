@@ -116,8 +116,12 @@ metrics — no embedding needed.
   Headers and footers that are taller than their top or bottom margin strip
   are omitted, with one warning per render (written to stderr by the CLI).
   Increase the relevant `@page` margin or reduce the margin-box font size to
-  retain them. Unlike Swift, the CLI's WebKit engine reserves at least 48pt
-  on furniture edges, so tight margins can paginate differently between engines.
+  retain them. The CLI's WebKit engine also preserves authored margins, placing
+  its headers and page numbers inside those strips. It omits furniture with one
+  warning per render when the strip is smaller than its 14pt text box; it does
+  not enlarge the margins. WebKit uses the first printed page's top and bottom
+  margins throughout each print run (including each named-page run), whereas
+  the Swift engine supports different vertical margins on individual pages.
 - Images: JPEG, and PNG in every colour type — palette, alpha and interlaced
   images are unpacked into colour plus a soft mask. An `<img>` sits in the line
   like a glyph (with `vertical-align`) unless it is styled block-level, and

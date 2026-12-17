@@ -8,7 +8,7 @@ import SwiftTextHTML
 enum PDFPageFurniture {
 	static func add(to data: Data, pageNumbers: Bool, title: String?, margins: [PDFPageMargins], mirrored: Bool = false, numberFromChapter: Bool = false,
 	                headings: [PDFChapterHeading], titleSection: (start: PDFChapterHeading, end: PDFChapterHeading?)? = nil,
-	                outline: [PDFOutlineBuilder.Entry] = [], blankPages: Set<Int> = []) throws -> Data {
+	                outline: [PDFOutlineBuilder.Entry] = [], blankPages: Set<Int> = [], warningHandler: ((String) -> Void)? = nil) throws -> Data {
 		guard pageNumbers || title != nil || !outline.isEmpty else { return data }
 		guard let source = PDFDocument(data: data) else { throw WebKitBrowserError.printFailed }
 		let locator = PDFTextLocator(document: source)
@@ -41,6 +41,7 @@ enum PDFPageFurniture {
 		// Pages before the first located chapter get no running head; if no chapter could be located, the title alone is drawn.
 		let firstChapter = chapters.keys.filter { !bare.contains($0) }.min() ?? 0
 		var chapter = ""
+		var omittedFurniture = false
 		for index in 0..<source.pageCount {
 			guard let page = source.page(at: index), let reference = page.pageRef else { throw WebKitBrowserError.printFailed }
 			guard margins.indices.contains(index) else { throw WebKitBrowserError.printFailed }
@@ -65,13 +66,16 @@ enum PDFPageFurniture {
 			let furnished = !bare.contains(index) && !blankPages.contains(index)
 			// Pages are counted from one, so even indices are the right (odd) pages.
 			let isLeft = !index.isMultiple(of: 2)
-			if pageNumbers, furnished, margin.bottom >= 14, !numberFromChapter || index >= firstChapter {
+			let drawsNumber = pageNumbers && furnished && (!numberFromChapter || index >= firstChapter)
+			let drawsHead = title != nil && furnished && index >= firstChapter && !partPages.contains(index) && !(mirrored && chapters[index] != nil)
+			if (drawsNumber && margin.bottom < 14) || (drawsHead && margin.top < 14) { omittedFurniture = true }
+			if drawsNumber, margin.bottom >= 14 {
 				let number = String(index + 1 - (numberFromChapter ? firstChapter : 0))
 				let alignment: NSTextAlignment = mirrored ? (isLeft ? .left : .right) : .center
 				draw(number, in: CGRect(x: bounds.minX + margin.left, y: bounds.minY + (margin.bottom - 14) / 2,
 				                        width: bounds.width - margin.left - margin.right, height: 14), alignment: alignment)
 			}
-			if let title, furnished, margin.top >= 14, index >= firstChapter, !partPages.contains(index), !(mirrored && chapters[index] != nil) {
+			if let title, drawsHead, margin.top >= 14 {
 				let width = max(0, (bounds.width - margin.left - margin.right - 24) / 2)
 				let y = bounds.maxY - (margin.top + 14) / 2
 				if !mirrored || isLeft {
@@ -83,6 +87,10 @@ enum PDFPageFurniture {
 			}
 			NSGraphicsContext.restoreGraphicsState()
 			context.endPage()
+		}
+		if omittedFurniture {
+			warningHandler?("Headers or footers were omitted because the page margins are too small for their font height. "
+				+ "Increase the @page top/bottom margins or reduce the margin-box font size.")
 		}
 		// PDFKit drops an `outlineRoot` set on a document read from data when writing it
 		// out, but keeps an outline already in the file, so it is written here.

@@ -584,13 +584,13 @@ struct Render: AsyncParsableCommand {
 			browser.frameSize = pageSize(userCSS: userCSS)
 			browser.preserveFrameHeight = true
 			await browser.waitForLoadCompletion()
-			return try await decoratedPDF(from: browser, title: title, authors: authors, userCSS: userCSS)
+			return try await decoratedPDF(from: browser, title: title, authors: authors, userCSS: userCSS, warningHandler: warningHandler)
 		} else {
 			let browser = WebKitBrowser(htmlString: html, baseURL: nil)
 			browser.frameSize = pageSize(userCSS: userCSS)
 			browser.preserveFrameHeight = true
 			await browser.waitForLoadCompletion()
-			return try await decoratedPDF(from: browser, title: title, authors: authors, userCSS: userCSS)
+			return try await decoratedPDF(from: browser, title: title, authors: authors, userCSS: userCSS, warningHandler: warningHandler)
 		}
 		#else
 		throw ValidationError("The webkit engine is only available on macOS; use --engine swift.")
@@ -599,7 +599,8 @@ struct Render: AsyncParsableCommand {
 
 	#if os(macOS)
 	@MainActor
-	private func decoratedPDF(from browser: WebKitBrowser, title: String, authors: [String], userCSS: String?) async throws -> PDFOutput {
+	private func decoratedPDF(from browser: WebKitBrowser, title: String, authors: [String], userCSS: String?,
+	                          warningHandler: (@Sendable (String) -> Void)?) async throws -> PDFOutput {
 		let size = pageSize(userCSS: userCSS)
 		browser.pageSideMargins = userCSS.flatMap { PageSizeRule.sideMargins(in: $0) }
 		let preparation = try await browser.preparePageFurniture(paperSize: size, footer: pageNumbers,
@@ -619,7 +620,8 @@ struct Render: AsyncParsableCommand {
 		                                    margins: browser.printedPageMargins,
 		                                    mirrored: mirroredHeads, numberFromChapter: numberFromChapter,
 		                                    headings: preparation.headings, titleSection: titleSection,
-		                                    outline: PDFOutlineBuilder.entries(for: headings, in: exported.data), blankPages: exported.blankPages)
+		                                    outline: PDFOutlineBuilder.entries(for: headings, in: exported.data), blankPages: exported.blankPages,
+		                                    warningHandler: warningHandler)
 			.settingPDFMetadata(title: title, authors: authors, language: language, date: PDFReproducibility.date(deterministic: deterministic))
 		return (data, exported.anchorPages, 0)
 	}
