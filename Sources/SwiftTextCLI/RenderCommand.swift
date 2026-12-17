@@ -610,13 +610,13 @@ struct Render: AsyncParsableCommand {
 		var namedPages: WebKitNamedPages?
 		if let userCSS {
 			let paper = paper.pointSize
-			let found = WebKitNamedPages(css: userCSS, fallback: (paper.width, paper.height),
-			                             minimumVerticalMargin: pageNumbers || runningHeads ? 48 : 0)
+			let found = WebKitNamedPages(css: userCSS, fallback: (paper.width, paper.height))
 			if !found.isEmpty { namedPages = found }
 		}
 		let exported = try await browser.exportPaginatedPDFDataWithBlankPages(paperSize: size, namedPages: namedPages)
 		let titleSection = preparation.titleStart.map { ($0, preparation.titleEnd) }
 		let data = try PDFPageFurniture.add(to: exported.data, pageNumbers: pageNumbers, title: runningHeads ? title : nil,
+		                                    margins: browser.printedPageMargins,
 		                                    mirrored: mirroredHeads, numberFromChapter: numberFromChapter,
 		                                    headings: preparation.headings, titleSection: titleSection,
 		                                    outline: PDFOutlineBuilder.entries(for: headings, in: exported.data), blankPages: exported.blankPages)

@@ -10,10 +10,13 @@ import AppKit
 #endif
 import Foundation
 import WebKit
+#if canImport(PDFKit)
+import PDFKit
+#endif
 
 package struct PDFPageFurniturePreparation: Decodable {
 	package let headings: [PDFChapterHeading]
-	package let stylesheet: String
+	package let margins: [PDFPageMargins]
 	/// Where the generated title section starts and where the content after it
 	/// begins; the pages in between are the title section's physical pages.
 	package var titleStart: PDFChapterHeading?
@@ -98,6 +101,8 @@ package class WebKitBrowser: NSObject, WKNavigationDelegate {
 	package var preserveFrameHeight = false
 	/// The `:left`/`:right` page margins to apply when printing; see ``PageSizeRule/sideMargins(in:)``.
 	package var pageSideMargins: PageSizeRule.PageSideMargins?
+	/// The physical pages' margins, including named runs and inserted blank pages.
+	package var printedPageMargins: [PDFPageMargins] = []
 
 	// MARK: - Package Interface
 
@@ -244,6 +249,8 @@ package class WebKitBrowser: NSObject, WKNavigationDelegate {
 		#if canImport(PDFKit)
 		// Blank pages go in before links are resolved, so page indices are final.
 		(data, blankPages) = PDFParityPages.insertingBlankPages(into: data, requests: sideBreaks)
+		let margins = try await resolvedPageMargins(in: webView, paperSize: paperSize)
+		printedPageMargins = (0..<(PDFDocument(data: data)?.pageCount ?? 0)).map { margins[$0 == 0 ? 0 : ($0.isMultiple(of: 2) ? 2 : 1)] }
 		#endif
 		// WebKit writes `#fragment` links as `/URI` actions on the page URL; make them internal.
 		#if canImport(PDFKit)
@@ -255,12 +262,12 @@ package class WebKitBrowser: NSObject, WKNavigationDelegate {
 		#endif
 	}
 
-	/// Reserves the furniture bands before any print-time paginator runs and
+	/// Measures the authored furniture bands without changing page margins and
 	/// collects chapter headings while the original DOM is still intact.
 	@MainActor
 	package func preparePageFurniture(paperSize: CGSize, footer: Bool, header: Bool, headingLevel: Int,
 	                                  collectChapters: Bool = false, measurePrintableArea: Bool = false) async throws -> PDFPageFurniturePreparation {
-		guard footer || header || collectChapters || measurePrintableArea else { return PDFPageFurniturePreparation(headings: [], stylesheet: "", titleStart: nil, titleEnd: nil) }
+		guard footer || header || collectChapters || measurePrintableArea else { return PDFPageFurniturePreparation(headings: [], margins: [], titleStart: nil, titleEnd: nil) }
 		let webView = try await loadedWebView()
 		let script = """
 		(function() {
@@ -282,66 +289,19 @@ package class WebKitBrowser: NSObject, WKNavigationDelegate {
 				while (next && !normalize(next.textContent || '')) next = next.nextElementSibling;
 				if (next) titleEnd = locate(next.matches('h1,h2,h3,h4,h5,h6,p,li') ? next : (next.querySelector('h1,h2,h3,h4,h5,h6,p,li') || next));
 			}
-			// Re-emit each authored @page margin with the same selector. Keeping that
-			// selector is important: :first/:left/:right and named-page margins stay scoped.
-			// CSS max() also lets WebKit resolve calc(), var(), viewport units, and
-			// other valid lengths instead of replacing syntax this code cannot parse.
-			const pageRules = [];
-			function scan(rules) {
-				for (const rule of Array.from(rules)) {
-					if (rule.type === CSSRule.PAGE_RULE) {
-						pageRules.push(rule);
-					} else if (rule.cssRules && (!rule.media || matchMedia(rule.conditionText).matches || rule.conditionText === 'print')) scan(rule.cssRules);
-				}
-			}
-			for (const sheet of Array.from(document.styleSheets)) { try { scan(sheet.cssRules); } catch (e) {} }
-			function pageSelector(rule) {
-				if (typeof rule.selectorText === 'string') return rule.selectorText.trim();
-				const openingBrace = rule.cssText.indexOf('{');
-				return rule.cssText.slice(0, openingBrace < 0 ? rule.cssText.length : openingBrace)
-					.replace(/^@page\\s*/i, '').trim();
-			}
-			const supplementalRules = ['@page {'
-				+ (\(header ? "true" : "false") ? 'margin-top:48pt !important;' : '')
-				+ (\(footer ? "true" : "false") ? 'margin-bottom:48pt !important;' : '') + '}'];
-			for (const rule of pageRules) {
-				const declarations = [];
-				const top = rule.style.getPropertyValue('margin-top').trim();
-				const bottom = rule.style.getPropertyValue('margin-bottom').trim();
-				if (\(header ? "true" : "false") && top) declarations.push('margin-top:max(48pt, ' + top + ') !important;');
-				if (\(footer ? "true" : "false") && bottom) declarations.push('margin-bottom:max(48pt, ' + bottom + ') !important;');
-				if (declarations.length) supplementalRules.push('@page ' + pageSelector(rule) + ' {' + declarations.join('') + '}');
-			}
-			// The first rule supplies the minimum. The following rules repeat authored
-			// margins in their original order, so normal page-selector cascade applies.
-			const style = document.createElement('style');
-			style.textContent = supplementalRules.join('\\n');
-			document.head.appendChild(style);
-			pageRules.push(...Array.from(style.sheet.cssRules));
-			// The page-footnote paginator needs one safe height before WebKit assigns
-			// :first/:left/:right pages. Resolve every final CSS value in the browser
-			// and use the largest margins; this may leave extra room but cannot overlap
-			// furniture or authored page margins.
-			const probe = document.createElement('div');
-			probe.style.cssText = 'position:absolute;visibility:hidden;width:0;height:0;';
-			document.body.appendChild(probe);
-			const maximum = [0, 0, 0, 0];
-			const properties = ['margin-top', 'margin-right', 'margin-bottom', 'margin-left'];
-			for (const rule of pageRules) properties.forEach((property, index) => {
-				const value = rule.style.getPropertyValue(property);
-				if (!value) return;
-				probe.style.setProperty(property, value);
-				const pixels = parseFloat(getComputedStyle(probe).getPropertyValue(property));
-				if (Number.isFinite(pixels)) maximum[index] = Math.max(maximum[index], pixels * 0.75);
-				probe.style.removeProperty(property);
-			});
-			probe.remove();
+			const paperWidth = \(paperSize.width), paperHeight = \(paperSize.height);
+			\(Self.pageMarginsScript)
+			\(PrintTableFitting.script)
+			let margins;
+			withPrintStyles(() => { margins = [pageMargins(0), pageMargins(1), pageMargins(2)]; });
+			// The footnote paginator needs one safe height before pages are assigned.
+			const maximum = ['top', 'right', 'bottom', 'left'].map(side => Math.max(...margins.map(margin => margin[side])));
 			// With :left/:right margins every page is laid out at the recto's side margins.
 			const layoutSides = \(pageSideMargins.map { "[\($0.layoutMargins.right), \($0.layoutMargins.left)]" } ?? "null")
 			if (layoutSides) { maximum[1] = layoutSides[0]; maximum[3] = layoutSides[1]; }
 			window.__swiftTextPrintableSize = [(\(paperSize.width) - maximum[1] - maximum[3]) / 0.75,
 				(\(paperSize.height) - maximum[0] - maximum[2]) / 0.75];
-			return JSON.stringify({ headings: headings, stylesheet: style.textContent, titleStart: titleStart, titleEnd: titleEnd });
+			return JSON.stringify({ headings: headings, margins: margins, titleStart: titleStart, titleEnd: titleEnd });
 		})();
 		"""
 		guard let json = try await webView.evaluateJavaScript(script) as? String, let data = json.data(using: .utf8) else {
@@ -362,56 +322,7 @@ package class WebKitBrowser: NSObject, WKNavigationDelegate {
 			const paperWidth = \(paperSize.width);
 			const paperHeight = \(paperSize.height);
 
-			function lengthInPoints(value, reference) {
-				if (!value) return 0;
-				const match = String(value).trim().match(/^(-?[0-9]*\\.?[0-9]+)\\s*(px|pt|pc|in|cm|mm|q|%)?$/i);
-				if (!match) return 0;
-				const amount = parseFloat(match[1]);
-				switch ((match[2] || 'px').toLowerCase()) {
-				case 'pt': return amount;
-				case 'pc': return amount * 12;
-				case 'in': return amount * 72;
-				case 'cm': return amount * 72 / 2.54;
-				case 'mm': return amount * 72 / 25.4;
-				case 'q': return amount * 72 / 101.6;
-				case '%': return amount * reference / 100;
-				default: return amount * 0.75;
-				}
-			}
-
-			function pageMargins() {
-				let values = ['0', '0', '0', '0'];
-				function apply(style) {
-					if (style.margin) {
-						const parts = style.margin.trim().split(/\\s+/);
-						if (parts.length === 1) values = [parts[0], parts[0], parts[0], parts[0]];
-						if (parts.length === 2) values = [parts[0], parts[1], parts[0], parts[1]];
-						if (parts.length === 3) values = [parts[0], parts[1], parts[2], parts[1]];
-						if (parts.length >= 4) values = parts.slice(0, 4);
-					}
-					if (style.marginTop) values[0] = style.marginTop;
-					if (style.marginRight) values[1] = style.marginRight;
-					if (style.marginBottom) values[2] = style.marginBottom;
-					if (style.marginLeft) values[3] = style.marginLeft;
-				}
-
-				function visit(rules) {
-					for (const rule of Array.from(rules || [])) {
-						if (rule.type === CSSRule.PAGE_RULE && !rule.selectorText) apply(rule.style);
-						if (rule.cssRules) visit(rule.cssRules);
-					}
-				}
-
-				for (const sheet of Array.from(document.styleSheets)) {
-					try { visit(sheet.cssRules); } catch (_) { /* cross-origin stylesheet */ }
-				}
-				return {
-					top: lengthInPoints(values[0], paperHeight),
-					right: lengthInPoints(values[1], paperWidth),
-					bottom: lengthInPoints(values[2], paperHeight),
-					left: lengthInPoints(values[3], paperWidth)
-				};
-			}
+			\(Self.pageMarginsScript)
 
 			function paginatedOffset(table, pageHeight, pageWidth) {
 				const body = document.body;
@@ -538,7 +449,9 @@ package class WebKitBrowser: NSObject, WKNavigationDelegate {
 					&& followsAvoidBreakContent;
 				const startsOnNewPage = uncertainOffset || measuredHeight([rows[0]], 0) > capacity + 0.5;
 				if (startsOnNewPage) {
-					capacity = pageHeight;
+					// The first fragment retains the table's top margin, including
+					// after a forced break. Measuring probes have no margins.
+					capacity = pageHeight - Math.max(0, parseFloat(style.marginTop) || 0) * rectZoomFactor();
 				}
 
 				const chunks = [];
@@ -585,15 +498,28 @@ package class WebKitBrowser: NSObject, WKNavigationDelegate {
 			\(PrintTableFitting.script)
 
 			function prepare() {
-				for (const table of Array.from(document.querySelectorAll('table'))) fitTable(table);
-				const margins = pageMargins();
+				const margins = pageMargins(2);
 				const printableWidth = paperWidth - margins.left - margins.right;
 				const printableHeight = paperHeight - margins.top - margins.bottom;
-				const layoutWidth = document.documentElement.clientWidth * rectZoomFactor(); // zoomed px, like the rects
-				if (printableWidth <= 0 || printableHeight <= 0 || layoutWidth <= 0) return;
-				const pageHeight = printableHeight * layoutWidth / printableWidth;
-				for (const table of Array.from(document.querySelectorAll('table'))) {
-					fragmentTable(table, pageHeight, layoutWidth);
+				if (printableWidth <= 0 || printableHeight <= 0) return;
+				// beforeprint still has the screen viewport. Measure at the CSS-pixel
+				// width the print layout will use, otherwise fragments freeze that
+				// narrower screen width and their page heights are too short as well.
+				const root = document.documentElement;
+				const savedStyle = root.getAttribute('style');
+				root.style.setProperty('width', printableWidth / 0.75 + 'px', 'important');
+				try {
+					for (const table of Array.from(document.querySelectorAll('table'))) fitTable(table);
+					const layoutWidth = root.getBoundingClientRect().width; // zoomed px, like the table rects
+					// AppKit rounds the printable rectangle to integral points. Leave
+					// two CSS pixels so that rounding cannot spill a fragment's last row.
+					const pageHeight = (printableHeight / 0.75 - 2) * rectZoomFactor();
+					for (const table of Array.from(document.querySelectorAll('table'))) {
+						fragmentTable(table, pageHeight, layoutWidth);
+					}
+				} finally {
+					if (savedStyle === null) root.removeAttribute('style');
+					else root.setAttribute('style', savedStyle);
 				}
 			}
 

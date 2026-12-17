@@ -85,6 +85,7 @@ extension WebKitBrowser {
 		var documents: [PDFDocument] = []
 		var blank: [Set<Int>] = []
 		var named: [Bool] = []
+		printedPageMargins = []
 		let sequence = (0 ... count * 2).map { $0 } // gap, run, gap, run, ..., gap
 		for step in sequence {
 			let isRun = !step.isMultiple(of: 2)
@@ -125,11 +126,7 @@ extension WebKitBrowser {
 			let namedPage = namedPages.pages.first { $0.name == plan.name }
 			let size = namedPage?.size.map { CGSize(width: $0.width, height: $0.height) } ?? paperSize
 			if let namedPage, !namedPage.margins.isEmpty {
-				let minimum = namedPages.minimumVerticalMargin
 				let declarations = namedPage.margins.map { declaration -> String in
-					if minimum > 0, declaration.name == "margin-top" || declaration.name == "margin-bottom" {
-						return "\(declaration.name): max(\(minimum)pt, \(declaration.value)) !important;"
-					}
 					return "\(declaration.name): \(declaration.value) !important;"
 				}
 				_ = try await webView.evaluateJavaScript("""
@@ -151,6 +148,8 @@ extension WebKitBrowser {
 			var blankPages: Set<Int> = []
 			(data, blankPages) = PDFParityPages.insertingBlankPages(into: data, requests: sideBreaks)
 			if let document = PDFDocument(data: data) {
+				let margins = try await resolvedPageMargins(in: webView, paperSize: size)
+				printedPageMargins += (0..<document.pageCount).map { margins[$0 == 0 ? 0 : ($0.isMultiple(of: 2) ? 2 : 1)] }
 				documents.append(document)
 				blank.append(blankPages)
 				named.append(isRun)
@@ -190,14 +189,9 @@ import Foundation
 package struct WebKitNamedPages {
 	package var pages: [PageSizeRule.NamedPage]
 	package var assignments: [(selector: String, name: String, important: Bool)]
-	/// The least top and bottom page margin in points, which the running head and
-	/// foot need; a named page's own margins never go below it.
-	package var minimumVerticalMargin: Double
-
-	package init(css: String, fallback: (width: Double, height: Double)? = nil, minimumVerticalMargin: Double = 0) {
+	package init(css: String, fallback: (width: Double, height: Double)? = nil) {
 		pages = PageSizeRule.namedPages(in: css, fallback: fallback)
 		assignments = PageSizeRule.pageAssignments(in: css)
-		self.minimumVerticalMargin = minimumVerticalMargin
 	}
 
 	package var isEmpty: Bool { assignments.isEmpty }

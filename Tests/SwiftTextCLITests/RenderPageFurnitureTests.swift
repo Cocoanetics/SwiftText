@@ -283,7 +283,7 @@ struct RenderPageFurnitureTests {
 		#expect(text(on: try #require(plain.page(at: 0)), from: 0, to: 0.08).isEmpty)
 	}
 
-	@Test("small authored margins leave furniture clear of page footnotes and preserve links", .timeLimit(.minutes(1)))
+	@Test("zero authored margins omit furniture, retain page footnotes, and preserve links", .timeLimit(.minutes(1)))
 	func smallMarginsAndLinks() async throws {
 		let markdown = """
 		# Kapitel 1
@@ -300,9 +300,9 @@ struct RenderPageFurnitureTests {
 		                                css: "@page { margin: 0; }")
 		#expect(document.pageCount == 2)
 		let first = try #require(document.page(at: 0))
-		#expect(text(on: first, from: 0, to: 0.08) == "1")
-		#expect(text(on: first, from: 0.08, to: 0.92).contains("Eine Fußnote"))
-		#expect(text(on: first, from: 0.92, to: 1).contains("Ein Buch"))
+		#expect(text(on: first, from: 0, to: 0.08) == "[1]: Eine Fußnote am Seitenende.")
+		#expect(text(on: first, from: 0.92, to: 1) == "Kapitel 1")
+		#expect(document.findString("Ein Buch", withOptions: []).isEmpty, "a header must not enlarge the zero top margin")
 		#expect(first.annotations.contains { $0.url?.host == "example.com" })
 		let internalLink = try #require(first.annotations.compactMap { $0.action as? PDFActionGoTo }.first)
 		#expect(internalLink.destination.page === document.page(at: 1))
@@ -342,26 +342,33 @@ struct RenderPageFurnitureTests {
 		        "calc() must be resolved by WebKit instead of replaced with 48pt")
 	}
 
-	@Test("qualified and variable page margins remain scoped in the supplemental stylesheet", .timeLimit(.minutes(1)))
+	@Test("qualified and variable page margins remain scoped without reserving furniture space", .timeLimit(.minutes(1)))
 	func qualifiedMargins() async throws {
 		let html = """
 		<html><head><style>
 		:root { --page-margin: 5cm; }
 		@page { margin: 2cm; }
+		@page { margin-top: calc(var(--page-margin) - 3cm); margin-bottom: 10mm !important; }
 		@page :first { margin-top: 0; }
 		@page :left { margin-top: 4cm; }
 		@page named:right { margin-top: var(--page-margin); }
+		@media screen { @page { margin: 9cm !important; } }
+		@media print { @page { margin-bottom: 20mm; } }
+		@supports (not-a-real-property: nope) { @page { margin: 9cm !important; } }
 		</style></head><body><h1>Chapter</h1></body></html>
 		"""
 		let browser = WebKitBrowser(htmlString: html)
 		await browser.waitForLoadCompletion()
 		let preparation = try await browser.preparePageFurniture(paperSize: CGSize(width: 595.28, height: 841.89),
 		                                                         footer: true, header: true, headingLevel: 1)
-		let stylesheet = preparation.stylesheet
-		#expect(stylesheet.contains("@page :first {margin-top:max(48pt, 0px) !important;"))
-		#expect(stylesheet.contains("@page :left {margin-top:max(48pt, 4cm) !important;"))
-		#expect(stylesheet.contains("@page named:right {margin-top:max(48pt, var(--page-margin)) !important;"))
-		#expect(!stylesheet.contains("@page  {margin-top:max(48pt, 4cm)"), "qualified margins must not become document-wide")
+		try #require(preparation.margins.count == 3)
+		#expect(preparation.margins[0].top == 0)
+		#expect(abs(preparation.margins[1].top - 4 * 72 / 2.54) < 0.1)
+		#expect(abs(preparation.margins[2].top - 2 * 72 / 2.54) < 0.1,
+		        "named margins must not become document-wide")
+		for margin in preparation.margins {
+			#expect(abs(margin.bottom - 72 / 2.54) < 0.1, "importance and print-media filtering must be preserved")
+		}
 	}
 
 	@Test("webkit: a block with page: wide forms one landscape run, the rest stay portrait", .timeLimit(.minutes(2)))
