@@ -19,6 +19,7 @@ extension WebKitBrowser {
 	/// @page rule before this runs; other named rules must not affect the flow.
 	static let pageMarginsScript = """
 	function pageMargins(pageIndex) {
+		if (!document.body) return {top: 0, right: 0, bottom: 0, left: 0};
 		const entries = [];
 		function visit(rules) {
 			for (const rule of Array.from(rules || [])) {
@@ -65,7 +66,7 @@ extension WebKitBrowser {
 	"""
 
 	@MainActor
-	func resolvedPageMargins(in webView: WKWebView, paperSize: CGSize) async throws -> [PDFPageMargins] {
+	func resolvedPageMargins(in webView: WKWebView, paperSize: CGSize) async -> [PDFPageMargins] {
 		let script = """
 		(function() {
 			const paperWidth = \(paperSize.width), paperHeight = \(paperSize.height);
@@ -76,8 +77,16 @@ extension WebKitBrowser {
 			return JSON.stringify(margins);
 		})();
 		"""
-		guard let json = try await webView.evaluateJavaScript(script) as? String else { throw WebKitBrowserError.printFailed }
-		return try JSONDecoder().decode([PDFPageMargins].self, from: Data(json.utf8))
+		// Margin metadata is auxiliary: SVG documents and pages with legacy JSON
+		// overrides must still export. Zero bands safely omit optional furniture.
+		guard let json = try? await webView.evaluateJavaScript(script) as? String,
+		      let margins = try? JSONDecoder().decode([PDFPageMargins].self, from: Data(json.utf8)), margins.count == 3,
+		      let layout = margins.first else {
+			return Array(repeating: PDFPageMargins(top: 0, right: 0, bottom: 0, left: 0), count: 3)
+		}
+		// WebKit lays the entire run out with its first page's vertical bands.
+		// Keep those bands when blank-page insertion later changes physical parity.
+		return margins.map { PDFPageMargins(top: layout.top, right: $0.right, bottom: layout.bottom, left: $0.left) }
 	}
 }
 #endif

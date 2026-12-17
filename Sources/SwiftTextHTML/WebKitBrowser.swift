@@ -249,7 +249,7 @@ package class WebKitBrowser: NSObject, WKNavigationDelegate {
 		#if canImport(PDFKit)
 		// Blank pages go in before links are resolved, so page indices are final.
 		(data, blankPages) = PDFParityPages.insertingBlankPages(into: data, requests: sideBreaks)
-		let margins = try await resolvedPageMargins(in: webView, paperSize: paperSize)
+		let margins = await resolvedPageMargins(in: webView, paperSize: paperSize)
 		printedPageMargins = (0..<(PDFDocument(data: data)?.pageCount ?? 0)).map { margins[$0 == 0 ? 0 : ($0.isMultiple(of: 2) ? 2 : 1)] }
 		#endif
 		// WebKit writes `#fragment` links as `/URI` actions on the page URL; make them internal.
@@ -294,8 +294,9 @@ package class WebKitBrowser: NSObject, WKNavigationDelegate {
 			\(PrintTableFitting.script)
 			let margins;
 			withPrintStyles(() => { margins = [pageMargins(0), pageMargins(1), pageMargins(2)]; });
-			// The footnote paginator needs one safe height before pages are assigned.
+			// WebKit uses the first printed page's vertical margins for the run.
 			const maximum = ['top', 'right', 'bottom', 'left'].map(side => Math.max(...margins.map(margin => margin[side])));
+			maximum[0] = margins[0].top; maximum[2] = margins[0].bottom;
 			// With :left/:right margins every page is laid out at the recto's side margins.
 			const layoutSides = \(pageSideMargins.map { "[\($0.layoutMargins.right), \($0.layoutMargins.left)]" } ?? "null")
 			if (layoutSides) { maximum[1] = layoutSides[0]; maximum[3] = layoutSides[1]; }
@@ -498,7 +499,7 @@ package class WebKitBrowser: NSObject, WKNavigationDelegate {
 			\(PrintTableFitting.script)
 
 			function prepare() {
-				const margins = pageMargins(2);
+				const margins = pageMargins(0);
 				const printableWidth = paperWidth - margins.left - margins.right;
 				const printableHeight = paperHeight - margins.top - margins.bottom;
 				if (printableWidth <= 0 || printableHeight <= 0) return;
@@ -506,14 +507,15 @@ package class WebKitBrowser: NSObject, WKNavigationDelegate {
 				// width the print layout will use, otherwise fragments freeze that
 				// narrower screen width and their page heights are too short as well.
 				const root = document.documentElement;
+				const authoredZoom = parseFloat(root.dataset.swiftTextAuthoredZoom) || 1;
 				const savedStyle = root.getAttribute('style');
-				root.style.setProperty('width', printableWidth / 0.75 + 'px', 'important');
+				root.style.setProperty('width', printableWidth / (0.75 * authoredZoom) + 'px', 'important');
 				try {
 					for (const table of Array.from(document.querySelectorAll('table'))) fitTable(table);
 					const layoutWidth = root.getBoundingClientRect().width; // zoomed px, like the table rects
 					// AppKit rounds the printable rectangle to integral points. Leave
 					// two CSS pixels so that rounding cannot spill a fragment's last row.
-					const pageHeight = (printableHeight / 0.75 - 2) * rectZoomFactor();
+					const pageHeight = (printableHeight / 0.75 - 2) / authoredZoom * rectZoomFactor();
 					for (const table of Array.from(document.querySelectorAll('table'))) {
 						fragmentTable(table, pageHeight, layoutWidth);
 					}

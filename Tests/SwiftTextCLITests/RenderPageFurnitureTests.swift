@@ -465,6 +465,32 @@ struct RenderPageFurnitureTests {
 		#expect(abs((right - left) / 72 * 25.4 - 5) < 1.5, "inside margin should be 5 mm wider on the recto, got \(right) vs \(left)")
 	}
 
+	@Test("webkit: header bands match the printed vertical content box", .timeLimit(.minutes(2)), arguments: [false, true])
+	func webkitVerticalFurnitureBands(blankPages: Bool) async throws {
+		let markdown = "<p class=\"marker\">FIRST-MARKER</p>\n\n<p class=\"marker\">SECOND-MARKER</p>\n\n<p class=\"marker\">THIRD-MARKER</p>"
+		let css = """
+		@page { margin: 20mm; }
+		@page :first { margin-top: 10mm; margin-bottom: 12mm; }
+		@page :left { margin-top: 40mm; margin-bottom: 30mm; }
+		@page :right { margin-top: 25mm; margin-bottom: 15mm; }
+		p.marker { margin: 0; font: 12pt Helvetica; line-height: 1; break-before: \(blankPages ? "right" : "page"); }
+		"""
+		let document = try await render(markdown, arguments: ["--running-heads"], css: css)
+		try #require(document.pageCount == (blankPages ? 5 : 3))
+		for marker in ["FIRST-MARKER", "SECOND-MARKER", "THIRD-MARKER"] {
+			let body = try #require(document.findString(marker, withOptions: []).first)
+			let page = try #require(body.pages.first)
+			let header = try #require(document.findString("Ein Buch", withOptions: []).first { $0.pages.contains(page) })
+			let bodyTop = body.bounds(for: page).maxY
+			let headerBottom = header.bounds(for: page).minY
+			#expect(headerBottom > bodyTop, "\(marker): header bottom \(headerBottom) overprints body top \(bodyTop)")
+			let top = page.bounds(for: .mediaBox).maxY - bodyTop
+			#expect(abs(top - 10 * 72 / 25.4) < 4, "\(marker): printed top inset \(top)")
+			let number = try #require(page.selection(for: CGRect(x: 0, y: 0, width: page.bounds(for: .mediaBox).width, height: 12 * 72 / 25.4)))
+			#expect(number.string == String(document.index(for: page) + 1), "the footer must use the first page's bottom band on every page")
+		}
+	}
+
 	@Test("webkit: furniture follows authored side margins after page shifts", .timeLimit(.minutes(2)),
 	      arguments: [false, true], [false, true])
 	func webkitFurnitureSideMargins(namedRun: Bool, mirrored: Bool) async throws {

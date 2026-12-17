@@ -53,7 +53,32 @@ struct RenderPageMarginParityTests {
 		}
 	}
 
-	private func renderTable(engine: String, rowCount: Int, margin: String, arguments: [String]) async throws -> PDFDocument {
+	@Test("WebKit tables fill the print content box with authored root zoom", .timeLimit(.minutes(2)), arguments: [0.8, 2.0])
+	func authoredPrintZoom(zoom: Double) async throws {
+		let short = try await renderTable(engine: "webkit", rowCount: 10, margin: "10mm", arguments: [], zoom: zoom)
+		let long = try await renderTable(engine: "webkit", rowCount: 60, margin: "10mm", arguments: [], zoom: zoom)
+		try #require(short.pageCount == 1 && long.pageCount > 1)
+		let shortMatch = try #require(short.findString("Member-001", withOptions: []).first)
+		let expectedWidth = shortMatch.bounds(for: try #require(shortMatch.pages.first)).width
+		let longMatch = try #require(long.findString("Member-001", withOptions: []).first)
+		let actualWidth = longMatch.bounds(for: try #require(longMatch.pages.first)).width
+		#expect(abs(actualWidth - expectedWidth) / expectedWidth < 0.02, "table pagination must not shrink surrounding text")
+		let margin = 10.0 * 72 / 25.4
+		for index in 0..<long.pageCount {
+			let page = try #require(long.page(at: index))
+			let bounds = page.bounds(for: .mediaBox)
+			let painted = try paintedBounds(on: page)
+			#expect(abs(painted.minX - margin) < 2)
+			#expect(abs(bounds.maxX - painted.maxX - margin) < 2, "zoom \(zoom), page \(index + 1): \(painted)")
+			if index < long.pageCount - 1 {
+				#expect(painted.minY >= margin - 2 && painted.minY < margin + 24 * zoom + 6,
+				        "zoom \(zoom), page \(index + 1) ends early: \(painted)")
+			}
+			#expect(page.string?.contains("Name") == true, "every table page must repeat its header")
+		}
+	}
+
+	private func renderTable(engine: String, rowCount: Int, margin: String, arguments: [String], zoom: Double = 1) async throws -> PDFDocument {
 		let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
 		try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
 		defer { try? FileManager.default.removeItem(at: directory) }
@@ -65,6 +90,7 @@ struct RenderPageMarginParityTests {
 			.write(to: input, atomically: true, encoding: .utf8)
 		try """
 		@page { margin: \(margin); }
+		@media print { html { zoom: \(zoom); } }
 		html, body { margin: 0; padding: 0; max-width: none; }
 		table { width: 100%; max-width: none; margin: 0; border-collapse: collapse; border-spacing: 0; }
 		th, td { height: 32px; padding: 0; border: 0; background: #ff0000; -webkit-print-color-adjust: exact; }

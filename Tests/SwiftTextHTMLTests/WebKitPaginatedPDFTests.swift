@@ -436,6 +436,27 @@ struct WebKitIntegrationTests {
 		}
 	}
 
+	@Test("Auxiliary margin collection cannot abort a paginated export", .timeLimit(.minutes(2)), arguments: ["svg", "arrayJSON"])
+	func auxiliaryMarginsAreOptional(kind: String) async throws {
+		let browser: WebKitBrowser
+		if kind == "svg" {
+			let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\"><text x=\"10\" y=\"40\">SVG content</text></svg>"
+			let encoded = try #require(svg.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed))
+			browser = WebKitBrowser(url: try #require(URL(string: "data:image/svg+xml," + encoded)))
+		} else {
+			browser = WebKitBrowser(htmlString: "<html><body>Printable content</body></html>")
+			browser.frameSize = a4
+			browser.preserveFrameHeight = true
+			let webView = try await browser.loadedWebView()
+			_ = try await webView.evaluateJavaScript("Array.prototype.toJSON = function() { return 'legacy JSON override'; }; void 0;")
+		}
+		browser.frameSize = a4
+		browser.preserveFrameHeight = true
+		let document = try #require(PDFDocument(data: try await browser.exportPaginatedPDFData(paperSize: a4)))
+		#expect(document.pageCount == 1)
+		#expect(document.page(at: 0)?.string?.contains(kind == "svg" ? "SVG content" : "Printable content") == true)
+	}
+
 	/// #140: an over-wide table must not make WebKit's horizontal fit scale the
 	/// whole document down; only the table is constrained to the page.
 	@Test("A wide table does not shrink the surrounding text", .timeLimit(.minutes(3)))

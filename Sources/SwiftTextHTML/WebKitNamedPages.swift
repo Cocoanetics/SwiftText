@@ -148,7 +148,7 @@ extension WebKitBrowser {
 			var blankPages: Set<Int> = []
 			(data, blankPages) = PDFParityPages.insertingBlankPages(into: data, requests: sideBreaks)
 			if let document = PDFDocument(data: data) {
-				let margins = try await resolvedPageMargins(in: webView, paperSize: size)
+				let margins = await resolvedPageMargins(in: webView, paperSize: size)
 				printedPageMargins += (0..<document.pageCount).map { margins[$0 == 0 ? 0 : ($0.isMultiple(of: 2) ? 2 : 1)] }
 				documents.append(document)
 				blank.append(blankPages)
