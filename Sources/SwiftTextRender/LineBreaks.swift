@@ -95,7 +95,8 @@ extension LayoutEngine {
 	/// before its punctuation — make one group, which breaks only where its
 	/// joined text may (see `WordGroupBreaks`). The group takes the inline box
 	/// edges between its words, the start edges before its first word and the
-	/// end edges after its last. Preserved spaces are a group of their own.
+	/// end edges after its last. Preserved spaces are a group of their own, and
+	/// a `<wbr>` ends a group.
 	static func wordGroup(in tokens: [InlineToken], from start: Int) -> Range<Int>? {
 		func isPreservedSpace(_ text: String) -> Bool { text.allSatisfy { $0 == " " || $0 == "\t" } }
 		var first = start
@@ -142,7 +143,8 @@ extension LayoutEngine {
 		/// the style changes.
 		let breaks: Set<Int>
 		/// The breaks that end the line with an added hyphen, each with the part
-		/// whose word the hyphen ends and takes its style from.
+		/// whose style the hyphen takes: the soft hyphen's own text, or else the
+		/// word a hyphenation point ends.
 		let hyphenBreaks: [Int: Int]
 
 		init(_ parts: [WordGroupPart], hyphenating: Bool, breakingAnywhere: Bool = false) {
@@ -181,13 +183,16 @@ extension LayoutEngine {
 				textOffsets[utf16Offset] = index + 1
 			}
 			let soft = Set(preferredLineBreakOffsets(in: text).compactMap { textOffsets[$0] })
-			var hyphens = Set<Int>()
+			// Each soft hyphen with the part it stands in: a soft hyphen that opens
+			// a word right after a style change still belongs to that word's text.
+			var softHyphens: [Int: Int] = [:]
 			var joined = Set<Int>()
 			for (index, part) in parts.enumerated() {
 				guard case .word(let word) = part else { continue }
-				hyphens.formUnion(word.softHyphenBreaks.map { textStarts[index] + $0 })
+				for offset in word.softHyphenBreaks { softHyphens[textStarts[index] + offset] = index }
 				joined.formUnion(word.joinedOffsets.map { textStarts[index] + $0 })
 			}
+			var hyphens = Set(softHyphens.keys)
 			if hyphenating {
 				// The language's patterns run over the whole group, so a word whose
 				// style changes midway hyphenates as one. A point counts where the
@@ -229,7 +234,9 @@ extension LayoutEngine {
 					position += 1
 				}
 				breaks.insert(position)
-				if !anywhere, hyphens.contains(offset) { hyphenBreaks[position] = units[textUnits[offset - 1]].part }
+				if !anywhere, hyphens.contains(offset) {
+					hyphenBreaks[position] = softHyphens[offset] ?? units[textUnits[offset - 1]].part
+				}
 			}
 			self.units = units
 			self.breaks = breaks

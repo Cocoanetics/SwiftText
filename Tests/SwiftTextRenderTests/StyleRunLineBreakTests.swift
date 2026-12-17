@@ -61,12 +61,31 @@ struct StyleRunLineBreakTests {
 		#expect(lines == [[Self.filler], ["1844–1849"]])
 	}
 
-	/// A soft hyphen right before a style change is a hyphenation point like
-	/// any other: the line ends there with a hyphen.
-	@Test("A soft hyphen before a style change breaks with a hyphen")
-	func softHyphenAtStyleChange() async throws {
-		let html = "<p style=\"hyphens: manual\">\(Self.filler) Donau\u{00AD}<strong>dampfschiff</strong></p>"
-		#expect(try await lineTexts(html) == [[Self.filler, "Donau-"], ["dampfschiff"]])
+	/// A soft hyphen next to a style change is a hyphenation point like any
+	/// other: the line ends there with a hyphen, set like the soft hyphen's text.
+	@Test("A soft hyphen next to a style change breaks with a hyphen", arguments: [
+		("Donau\u{00AD}<strong>dampfschiff</strong>", false),
+		("<strong>Donau</strong>\u{00AD}dampfschiff", false),
+		("<strong>Donau\u{00AD}</strong>dampfschiff", true)
+	])
+	func softHyphenAtStyleChange(_ testCase: (html: String, boldHyphen: Bool)) async throws {
+		let lines = try await paragraphLines("<p style=\"hyphens: manual\">\(Self.filler) \(testCase.html)</p>")
+		#expect(words(in: lines) == [[Self.filler, "Donau-"], ["dampfschiff"]])
+		let hyphen = try #require(lines.first?.fragments.last)
+		#expect(hyphen.text.hasSuffix("-"))
+		#expect((hyphen.style.fontWeight >= 700) == testCase.boldHyphen)
+	}
+
+	/// A `<wbr>` is a break opportunity between words that otherwise touch, in
+	/// layout and in min-content sizing alike.
+	@Test("A <wbr> lets the line break between the words around it")
+	func wordBreakOpportunity() async throws {
+		#expect(try await lineTexts("<p>\(Self.filler) Super<wbr>Long</p>") == [[Self.filler, "Super"], ["Long"]])
+		let root = try await layoutTree("<p>Super<wbr>Long</p>", css: [Self.css], contentWidth: 600)
+		let paragraph = try #require(firstBlock(in: root) { $0.element?.localName == "p" })
+		let fonts = FontBook()
+		let longer = fonts.font(for: paragraph.style).width(of: "Super", size: paragraph.style.fontSize)
+		#expect(abs(LayoutEngine(fonts: fonts).minContentWidth(of: paragraph) - longer) < 0.01)
 	}
 
 	/// The margin, border and padding of an inline box sit between the word and
@@ -114,12 +133,20 @@ struct StyleRunLineBreakTests {
 
 	// MARK: - Helpers
 
+	/// The lines of the first paragraph on the report's page.
+	private func paragraphLines(_ html: String) async throws -> [LineBox] {
+		let root = try await layoutTree(html, css: [Self.css], contentWidth: Self.contentWidth)
+		return try #require(firstBlock(in: root) { $0.element?.localName == "p" }).lines
+	}
+
 	/// The text of each line of the first paragraph, split where the line
 	/// builder left a gap between two fragments.
 	private func lineTexts(_ html: String) async throws -> [[String]] {
-		let root = try await layoutTree(html, css: [Self.css], contentWidth: Self.contentWidth)
-		let paragraph = try #require(firstBlock(in: root) { $0.element?.localName == "p" })
-		return paragraph.lines.map { line in
+		words(in: try await paragraphLines(html))
+	}
+
+	private func words(in lines: [LineBox]) -> [[String]] {
+		lines.map { line in
 			var words: [String] = []
 			var previousEnd: Double?
 			for fragment in line.fragments {

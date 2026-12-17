@@ -845,6 +845,8 @@ public final class LayoutEngine {
 				lineWidth += inlineTextWidth(word, style: style)
 				hasContent = true
 				pendingSpace = nil
+			case .wrapOpportunity:
+				break // No width, and nothing wraps here.
 			}
 		}
 		return max(maximum, lineWidth)
@@ -931,6 +933,8 @@ public final class LayoutEngine {
 				let group = Self.wordGroup(in: tokens, from: index) ?? index ..< index + 1
 				addWords(group)
 				groupEnd = group.upperBound
+			case .wrapOpportunity:
+				break // The word group after it breaks before it (see `addWords`).
 			}
 		}
 		finishRun()

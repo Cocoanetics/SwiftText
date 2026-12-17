@@ -27,6 +27,9 @@ extension LayoutEngine {
 		case spacer(InlineEdge)
 		case space(ComputedStyle)
 		case forcedBreak(ComputedStyle)
+		/// A `<wbr>`: the line may break here, between words that would
+		/// otherwise touch. It ends a word group and paints nothing.
+		case wrapOpportunity
 	}
 
 	/// One side's margin, border and padding of an inline box. Percentages
@@ -65,7 +68,7 @@ extension LayoutEngine {
 			switch token {
 			case .word(let word, _, _, _): bidiScalars.append(contentsOf: word.unicodeScalars)
 			case .checkbox, .image, .block: bidiScalars.append("\u{FFFC}")
-			case .spacer: bidiScalars.append("\u{200B}")
+			case .spacer, .wrapOpportunity: bidiScalars.append("\u{200B}")
 			case .space: bidiScalars.append(" ")
 			case .forcedBreak: bidiScalars.append("\n")
 			}
@@ -461,6 +464,8 @@ extension LayoutEngine {
 				let group = Self.wordGroup(in: tokens, from: tokenIndex) ?? tokenIndex ..< tokenIndex + 1
 				placeWords(group)
 				groupEnd = group.upperBound
+			case .wrapOpportunity:
+				break // The word group before it has ended: the next may start a line.
 			}
 		}
 		finishLine(isLast: true)
@@ -515,7 +520,9 @@ extension LayoutEngine {
 
 	/// Strips U+00AD from a word and reports the character offsets it marked.
 /// Under `hyphens: none` the soft hyphens are dropped without marking
-/// anything, since they must not break the word.
+/// anything, since they must not break the word. One that opens the word
+/// marks offset 0: where the word continues a word group, the line may
+/// break before it.
 private func removingSoftHyphens(from word: String, style: ComputedStyle) -> (word: String, breaks: Set<Int>) {
 	guard word.unicodeScalars.contains("\u{00AD}") else { return (word, []) }
 	var cleaned = ""
@@ -523,7 +530,7 @@ private func removingSoftHyphens(from word: String, style: ComputedStyle) -> (wo
 	var count = 0
 	for character in word {
 		if character == "\u{00AD}" {
-			if style.hyphens != .none, count > 0 { breaks.insert(count) }
+			if style.hyphens != .none { breaks.insert(count) }
 		} else {
 			cleaned.append(character)
 			if character != "\u{2060}" { count += 1 }
@@ -599,6 +606,11 @@ func collectInline(_ box: Box, into tokens: inout [InlineToken], href: String?, 
 			if inline.element?.localName == "br" {
 				tokens.append(.forcedBreak(inline.style))
 				return
+			}
+			// A <wbr> lets the line break between the words around it. Any
+			// content a parser nested inside it still follows.
+			if inline.element?.localName == "wbr" {
+				tokens.append(.wrapOpportunity)
 			}
 			// Checkboxes are replaced inline content: reserve a one-em square and
 			// paint it directly rather than relying on a font's symbol coverage.
