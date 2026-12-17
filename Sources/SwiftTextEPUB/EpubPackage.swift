@@ -17,7 +17,7 @@ enum EpubPackageBuilder {
 
 	/// Builds the ordered file list for an EPUB from its parts.
 	static func build(metadata: EpubMetadata, chapters: [EpubChapter], cover: CoverImage?, images: [EpubImage] = [], userCSS: String?,
-	                  tocPage: Bool = true) -> [EpubFile] {
+	                  tocPage: Bool = true, tocTitle: String? = nil) -> [EpubFile] {
 		var files: [EpubFile] = []
 
 		// 1. mimetype — MUST be first and stored, per the OCF spec.
@@ -57,7 +57,7 @@ enum EpubPackageBuilder {
 		// 8. Navigation documents.
 		let firstBodyID = zip(chapters, semantics).first { $0.1.matter == .bodymatter }?.0.id
 		files.append(text("\(contentDirectory)/nav.xhtml", navXHTML(metadata: metadata, chapters: chapters, firstBodyID: firstBodyID, hasCover: cover != nil,
-		                                                         tocPage: tocPage)))
+		                                                         tocPage: tocPage, tocTitle: filled(tocTitle))))
 		files.append(text("\(contentDirectory)/toc.ncx", ncx(metadata: metadata, chapters: chapters)))
 
 		// 9. The package document last (its content depends on all the above).
@@ -214,7 +214,10 @@ enum EpubPackageBuilder {
 		return items
 	}
 
-	private static func navXHTML(metadata: EpubMetadata, chapters: [EpubChapter], firstBodyID: String?, hasCover: Bool, tocPage: Bool) -> String {
+	/// The nav document. A `tocTitle` names the contents everywhere: its heading
+	/// (otherwise the book title), the page `<title>` and the `toc` landmark.
+	private static func navXHTML(metadata: EpubMetadata, chapters: [EpubChapter], firstBodyID: String?, hasCover: Bool, tocPage: Bool,
+	                             tocTitle: String?) -> String {
 		func item(_ chapter: EpubChapter, children: [EpubChapter], indent: String) -> String {
 			let link = "<a href=\"\(href(chapterID: chapter.id, fragment: nil))\">\(XML.escapeText(chapter.title))</a>"
 			guard !chapter.subentries.isEmpty || !children.isEmpty else { return "\(indent)<li>\(link)</li>" }
@@ -226,6 +229,7 @@ enum EpubPackageBuilder {
 		let listItems = tocItems(chapters).map { item($0.chapter, children: $0.chapters, indent: "      ") }.joined(separator: "\n")
 
 		let labels = EpubNavLabels.labels(forLanguage: metadata.language)
+		let contentsTitle = tocTitle ?? labels.tableOfContents
 		var landmarks = ""
 		if hasCover {
 			landmarks += "      <li><a href=\"text/cover.xhtml\" epub:type=\"cover\">\(XML.escapeText(labels.cover))</a></li>\n"
@@ -234,7 +238,7 @@ enum EpubPackageBuilder {
 		// A page outside the spine is no link target (epubcheck RSC-011), so
 		// without a contents page there is no contents landmark either.
 		if tocPage {
-			landmarks += "\n      <li><a href=\"nav.xhtml#toc\" epub:type=\"toc\">\(XML.escapeText(labels.tableOfContents))</a></li>"
+			landmarks += "\n      <li><a href=\"nav.xhtml#toc\" epub:type=\"toc\">\(XML.escapeText(contentsTitle))</a></li>"
 		}
 		if let firstBodyID {
 			landmarks += "\n      <li><a href=\"text/\(firstBodyID).xhtml\" epub:type=\"bodymatter\">\(XML.escapeText(labels.beginning))</a></li>"
@@ -242,7 +246,7 @@ enum EpubPackageBuilder {
 
 		let body = """
 		<nav epub:type="toc" id="toc" role="doc-toc">
-		<h1>\(XML.escapeText(metadata.title))</h1>
+		<h1>\(XML.escapeText(tocTitle ?? metadata.title))</h1>
 		    <ol>
 		\(listItems)
 		    </ol>
@@ -254,7 +258,7 @@ enum EpubPackageBuilder {
 		</nav>
 		"""
 		return xhtmlDocument(
-			title: labels.tableOfContents,
+			title: contentsTitle,
 			cssHref: "styles/stylesheet.css",
 			bodyType: "frontmatter",
 			bodyClass: nil,

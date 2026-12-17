@@ -24,7 +24,9 @@ output is the input's name with `.html`. HTML input isn't accepted; use `pdf`.
   first top-level heading.
 - `--title-page` (HTML, PDF) starts with a title page from `--title`,
   `--subtitle`, `--series` and `--author`. `--toc` adds a contents page, or puts
-  it at a `<!-- toc -->` line.
+  it at a `<!-- toc -->` line. `--toc-title Contents` replaces its heading (the
+  `--language` label, "Table of Contents" in English); it titles the EPUB
+  contents page too.
 - `--paper a4|letter` and `--landscape` set the page.
 - `--page-break-before h2` starts every `##` section on a new page (PDF, HTML, Pages).
 - `--smart` turns straight quotes, `--`, `---` and `...` into typographic

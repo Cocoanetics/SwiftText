@@ -151,6 +151,10 @@ struct Render: AsyncParsableCommand {
 		""")
 	var tocPage: Bool = true
 
+	@Option(name: .long, help: ArgumentHelp("Contents title for HTML and PDF (with --toc) and EPUB output, such as Contents. "
+	                        + "Defaults to the --language label, Table of Contents in English; the EPUB contents page's heading defaults to the book title."))
+	var tocTitle: String?
+
 	@Option(name: .long, help: "A subtitle shown under the title on the title page (EPUB, or HTML/PDF with --title-page) and added to the EPUB package metadata.")
 	var subtitle: String?
 
@@ -331,7 +335,7 @@ struct Render: AsyncParsableCommand {
 		}
 		if toc {
 			frontMatter.contents = FrontMatter.Contents(chapterLevel: chapterLevel.numericLevel, depth: tocDepth,
-			                                            heading: FrontMatter.contentsHeading(forLanguage: language), pageNumbers: pageNumbers)
+			                                            heading: filled(tocTitle) ?? FrontMatter.contentsHeading(forLanguage: language), pageNumbers: pageNumbers)
 		}
 		return markdownToHTML(markdown, paper: paper, landscape: landscape, passThroughRawHTML: true, pageBreakBefore: pageBreakBefore,
 		                      chapterStart: chapterStart, chapterLevel: chapterLevel,
@@ -355,7 +359,7 @@ struct Render: AsyncParsableCommand {
 
 		let metadata = epubMetadata(title: title, coverData: coverData, coverFilename: coverFilename)
 		let options = EpubOptions(chapterLevel: chapterLevel.numericLevel, tocDepth: tocDepth, userCSS: userCSS, linkCitations: linkCitations,
-		                          baseURL: baseURL, tocPage: tocPage)
+		                          baseURL: baseURL, tocPage: tocPage, tocTitle: tocTitle)
 		try MarkdownToEpub.convert(FrontMatterHTML.placeContentsMarker(in: markdown, keepFirst: false).markdown, to: outputURL, metadata: metadata, options: options)
 	}
 
@@ -387,7 +391,7 @@ struct Render: AsyncParsableCommand {
 		return metadata
 	}
 
-	/// EPUB-only options, and a series line a format won't show, are reported the way other ignored flags are.
+	/// EPUB-only options, and a series line or contents title a format won't show, are reported the way other ignored flags are.
 	private func warnAboutUnusedPublicationOptions(format: RenderOutputFormat) {
 		let epubOnly = filled(identifier) != nil || filled(isbn) != nil || filled(publisher) != nil
 			|| filled(rights) != nil || filled(publicationDescription) != nil
@@ -410,6 +414,11 @@ struct Render: AsyncParsableCommand {
 		if filled(series) != nil && !showsSeries {
 			let name = extensionForFormat(format)
 			FileHandle.standardError.write(Data("warning: --series has no effect for \(name) output (EPUB, or HTML and PDF with --title-page).\n".utf8))
+		}
+		let showsContents = format == .epub || (toc && (format == .html || format == .pdf))
+		if filled(tocTitle) != nil && !showsContents {
+			let name = extensionForFormat(format)
+			FileHandle.standardError.write(Data("warning: --toc-title has no effect for \(name) output (EPUB, or HTML and PDF with --toc).\n".utf8))
 		}
 	}
 
