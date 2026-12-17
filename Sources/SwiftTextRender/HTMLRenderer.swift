@@ -72,6 +72,9 @@ public struct RenderOptions {
 	/// document. A note too long for what is left of the page continues on the next.
 	/// Has no effect without a fixed page height.
 	public var pageFootnotes = false
+	/// Optional fixed creation/modification date for reproducible publication builds.
+	/// Omitted by default, as the Swift writer does not generate timestamps.
+	public var metadataDate: Date?
 
 	public init(pageWidthPx: Double = 816, pageHeightPx: Double? = 1056, pageMarginPx: Double = 32, baseDirection: BaseDirection = .auto, compressStreams: Bool = true,
 	            imageLoader: ImageLoader? = HTMLRenderer.urlSessionImageLoader) {
@@ -276,13 +279,7 @@ public enum HTMLRenderer {
 		var internalLinks: [(annotation: PDFDictionary, id: String)] = []
 
 		let pdf = PDF()
-		if let title, !title.isEmpty {
-			pdf.info["Title"] = PDFString(title)
-		}
-		if !authors.isEmpty {
-			pdf.info["Author"] = PDFString(authors.joined(separator: "; "))
-		}
-		if let language = language?.trimmingCharacters(in: .whitespacesAndNewlines), !language.isEmpty { pdf.catalog["Lang"] = PDFString(language) }
+		PDFRenderMetadata.apply(to: pdf, date: options.metadataDate, title: title, authors: authors, language: language)
 		let fontBuilder = FontResourceBuilder(pdf: pdf, compress: options.compressStreams)
 		var pageObjects: [PDFDictionary] = []
 		for run in runs {
