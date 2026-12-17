@@ -23,8 +23,9 @@ enum SVGImage {
 		return decode(root, warningHandler: warningHandler)
 	}
 
-	static func decode(_ root: SVGXMLElement, warningHandler: ((String) -> Void)?, usesCSSViewport: Bool = false) -> DecodedImage? {
-		guard let tree = SVGTree(root: root) else { return nil }
+	static func decode(_ root: SVGXMLElement, warningHandler: ((String) -> Void)?, usesCSSViewport: Bool = false,
+	                   inheritedColor: SVGColor = .black) -> DecodedImage? {
+		guard let tree = SVGTree(root: root, inheritedColor: inheritedColor) else { return nil }
 		if let warningHandler {
 			for feature in unsupportedFeatures(in: root).sorted() {
 				warningHandler("SVG feature \(feature) is unsupported by the swift PDF engine; rendering supported content only")

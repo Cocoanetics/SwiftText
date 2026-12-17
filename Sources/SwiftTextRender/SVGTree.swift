@@ -524,7 +524,7 @@ extension SVGTree {
 		self.init(root: root)
 	}
 
-	init?(root: SVGXMLElement) {
+	init?(root: SVGXMLElement, inheritedColor: SVGColor = .black) {
 		guard root.name == "svg" else { return nil }
 
 		var viewBox: (x: Double, y: Double, width: Double, height: Double)?
@@ -563,7 +563,7 @@ extension SVGTree {
 		children = []
 		var budget = 100_000
 		let rootProperties = Self.properties(of: root)
-		let rootStyle = Self.resolved(rootProperties, parent: Style())
+		let rootStyle = Self.resolved(rootProperties, parent: Style(color: inheritedColor))
 		let inner = Self.nodes(in: root, parent: rootStyle, budget: &budget, depth: 0)
 		let rootOpacity = Self.opacity(rootProperties)
 		children = rootOpacity < 1 && !inner.isEmpty ? [.group(.identity, rootOpacity, inner)] : inner

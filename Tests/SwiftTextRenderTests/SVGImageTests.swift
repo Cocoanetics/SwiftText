@@ -198,6 +198,25 @@ struct SVGImageTests {
 	}
 
 	#if canImport(CoreGraphics)
+	@Test("Inline currentColor inherits HTML color and keeps SVG overrides", arguments: ["fill", "stroke"], ["ancestor", "stylesheet", "root", "child"])
+	func inlineCurrentColor(paint: String, source: String) async throws {
+		let ancestorColor = source == "ancestor" ? "#d00000" : "blue"
+		let rootStyle = source == "root" ? "color: #d00000" : ""
+		let childColor = source == "child" ? ##"color="#d00000""## : ""
+		let css = source == "stylesheet" ? "svg { color: #d00000 }" : ""
+		let paintAttributes = paint == "fill" ? #"fill="currentColor""# : #"fill="none" stroke="currentColor" stroke-width="20""#
+		var warnings: [String] = []
+		let pdf = try await HTMLRenderer.renderPDF(html: """
+		<style>\(css)</style><div style="color:\(ancestorColor)">
+		<svg viewBox="0 0 100 100" style="\(rootStyle)"><g \(childColor)>
+		<rect x="10" y="10" width="80" height="80" \(paintAttributes)/></g></svg></div>
+		""", warningHandler: { warnings.append($0) })
+		#expect(warnings.isEmpty)
+		let red = try redBounds(in: pdf)
+		#expect(red.width >= 59 && red.height >= 59)
+		#expect(red.count > 1_000)
+	}
+
 	@Test("Inline SVG resolves its viewport after CSS sizing", arguments: [
 		("width:200px;height:100px", false),
 		("width:200px;height:100px", true),

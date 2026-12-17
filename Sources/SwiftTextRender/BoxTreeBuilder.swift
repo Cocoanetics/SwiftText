@@ -286,7 +286,10 @@ public enum BoxTreeBuilder {
 			}
 			return node
 		}
-		guard let root = xml(element, depth: 0), let image = SVGImage.decode(root, warningHandler: warningHandler, usesCSSViewport: true) else {
+		let color = element.computedStyle.color
+		guard let root = xml(element, depth: 0),
+		      let image = SVGImage.decode(root, warningHandler: warningHandler, usesCSSViewport: true,
+		                                  inheritedColor: SVGColor(red: color.red, green: color.green, blue: color.blue)) else {
 			warningHandler?("inline <svg> could not be decoded; rendering a placeholder")
 			return missingImagePlaceholder()
 		}
