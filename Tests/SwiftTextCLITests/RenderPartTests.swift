@@ -39,20 +39,23 @@ struct RenderPartTests {
 		let nav = html[start.lowerBound...]
 		var rows: [String] = []
 		var rest = nav[...]
-		while let match = rest.range(of: #"toc-depth-\d( toc-part)?"><a [^>]*>[^<]*"#, options: .regularExpression) {
+		while let match = rest.range(of: #"<tr( class="toc-part")?><td class="toc-text toc-depth-\d"><a [^>]*>[^<]*"#, options: .regularExpression) {
 			let row = rest[match]
-			let depth = row.dropFirst("toc-depth-".count).prefix(1)
+			let depth = row[row.range(of: "toc-depth-")!.upperBound...].prefix(1)
 			rows.append("\(depth)\(row.contains("toc-part") ? "P" : "") \(row[row.range(of: ">", options: .backwards)!.upperBound...])")
 			rest = rest[match.upperBound...]
 		}
 		#expect(rows == ["0P Part I: Beginnings", "1 Chapter 1: First", "1 Chapter 2: Second", "0P Part II: Endings", "1 Chapter 3: Third", "0 Notes"])
+		// The whole row is padded, so the page number lines up with the part's title.
+		#expect(html.contains("nav.toc tr.toc-part td { font-weight: 600; padding-top: 0.6em; }"))
 	}
 
 	@Test("a part opens its own page, on the side --chapter-start asks for, and so does every chapter after it")
 	func partPageCSS() {
 		let right = markdownToHTML(Self.book, paper: .a4, landscape: false, chapterStart: .right)
 		#expect(right.contains("h6.part {\n    text-align: center; border: none; padding-top: 6cm; page-break-before: always; break-before: right;"))
-		#expect(right.contains("h1.part ~ h1, h2.part ~ h2"))
+		// Chapters in a fenced div after the part break too.
+		#expect(right.contains("h1.part ~ h1, h1.part ~ * h1, h2.part ~ h2"))
 		#expect(right.contains(#"<h1 id="part-i-beginnings" class="part"><span class="part-label">Part I<span class="part-separator">"#))
 		let plain = markdownToHTML(Self.book, paper: .a4, landscape: false)
 		#expect(plain.contains("page-break-before: always; break-before: page;"))

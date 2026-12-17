@@ -336,8 +336,9 @@ enum FrontMatterHTML {
 		var html = "<table class=\"toc-list\">\n"
 		for entry in entries {
 			let indent = max(entry.level - top, 0)
-			let part = entry.isPart ? " toc-part" : ""
-			html += "<tr><td class=\"toc-text toc-depth-\(indent)\(part)\"><a href=\"#\(escape(entry.id, attribute: true))\">\(escape(keepingNumericRangesTogether(entry.text)))</a></td>"
+			// On the row, so the page cell lines up with the part's title.
+			html += entry.isPart ? "<tr class=\"toc-part\">" : "<tr>"
+			html += "<td class=\"toc-text toc-depth-\(indent)\"><a href=\"#\(escape(entry.id, attribute: true))\">\(escape(keepingNumericRangesTogether(entry.text)))</a></td>"
 			switch pageNumbers {
 			case .none:
 				html += "</tr>\n"
@@ -370,7 +371,7 @@ enum FrontMatterHTML {
 	nav.toc .toc-depth-4 { padding-left: 6em; }
 	nav.toc .toc-depth-5 { padding-left: 7.5em; }
 	nav.toc .toc-depth-6 { padding-left: 9em; }
-	nav.toc .toc-part { font-weight: 600; padding-top: 0.6em; }
+	nav.toc tr.toc-part td { font-weight: 600; padding-top: 0.6em; }
 	nav.toc .toc-page { width: 2.5em; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 	nav.toc .toc-pending { visibility: hidden; }
 	"""
