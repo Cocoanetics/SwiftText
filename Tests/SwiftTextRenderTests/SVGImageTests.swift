@@ -208,11 +208,34 @@ struct SVGImageTests {
 	@Test("An unusable inline SVG warns and draws a placeholder")
 	func invalidInlineSVG() async throws {
 		var warnings: [String] = []
-		let pdf = try await HTMLRenderer.renderPDF(html: #"<svg width="0" height="100"><path d="M0 0H100V100Z"/></svg>"#,
+		let pdf = try await HTMLRenderer.renderPDF(html: #"<svg width="-1" height="100"><path d="M0 0H100V100Z"/></svg>"#,
 		                                          options: RenderOptions(compressStreams: false),
 		                                          warningHandler: { warnings.append($0) })
 		#expect(warnings.contains { $0.contains("inline <svg> could not be decoded") })
 		#expect(pdf.range(of: Data("0.9 0.9 0.9 rg".utf8)) != nil)
+	}
+
+	@Test("Zero-sized and hidden SVG draw nothing and reserve no space", arguments: [
+		#"width="0" height="0" style="position:absolute""#,
+		#"width="0" height="100""#, #"width="100" height="0""#,
+		#"viewBox="0 0 100 100" style="width:0px;height:100px""#, "hidden"
+	])
+	func emptySVG(attributes: String) async throws {
+		var warnings: [String] = []
+		let options = RenderOptions(pageHeightPx: nil, compressStreams: false)
+		let pdf = try await HTMLRenderer.renderPDF(html: """
+		<p>Before</p><svg \(attributes)><defs><linearGradient id="g"/></defs></svg><p>After</p>
+		""", options: options, warningHandler: { warnings.append($0) })
+		#expect(warnings.isEmpty)
+		#expect(pdf.range(of: Data("0.9 0.9 0.9 rg".utf8)) == nil)
+		#if canImport(CoreGraphics)
+		let baseline = try await HTMLRenderer.renderPDF(html: "<p>Before</p><p>After</p>", options: options)
+		func pageHeight(_ data: Data) throws -> Double {
+			let provider = try #require(CGDataProvider(data: data as CFData))
+			return try #require(CGPDFDocument(provider)?.page(at: 1)).getBoxRect(.mediaBox).height
+		}
+		#expect(try pageHeight(pdf) == pageHeight(baseline))
+		#endif
 	}
 
 	#if canImport(CoreGraphics)

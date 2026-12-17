@@ -27,6 +27,7 @@ center { text-align: -webkit-center }
 button, input, select, textarea { display: inline-block }
 area, base, basefont, datalist, head, link, meta, noembed, noframes, param, \
 script, style, template, title { display: none }
+svg[hidden] { display: none }
 
 blockquote, dl, figure, menu, ol, p, pre, ul { margin-top: 1em; margin-bottom: 1em }
 body { margin: 8px }

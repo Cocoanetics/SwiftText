@@ -534,8 +534,8 @@ extension SVGTree {
 
 		var width = SVGValues.length(root.attributes["width"])
 		var height = SVGValues.length(root.attributes["height"])
-		if let width, width <= 0 { return nil }
-		if let height, height <= 0 { return nil }
+		if let width, width < 0 { return nil }
+		if let height, height < 0 { return nil }
 		if let viewBox {
 			if width == nil, let height { width = height * viewBox.width / viewBox.height }
 			if height == nil, let width { height = width * viewBox.height / viewBox.width }
