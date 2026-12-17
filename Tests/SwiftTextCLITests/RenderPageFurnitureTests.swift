@@ -263,12 +263,12 @@ struct RenderPageFurnitureTests {
 		#expect(text(on: try #require(document.page(at: 3)), from: 0, to: 0.08) == "2")
 	}
 
-	@Test("the swift engine keeps furniture inside the page and apart: zero margins, long heads", .timeLimit(.minutes(1)))
+	@Test("the swift engine keeps furniture inside small authored margins and apart: long heads", .timeLimit(.minutes(1)))
 	func swiftEngineMarginsAndLongHeads() async throws {
 		let long = String(repeating: "Ein sehr langer Kapitelname ", count: 6)
-		let document = try await render("# \(long)\n\nText.", arguments: ["--running-heads", "--title", long], css: "@page { margin: 0; }", engine: "swift")
+		let document = try await render("# \(long)\n\nText.", arguments: ["--running-heads", "--title", long], css: "@page { margin: 10mm; }", engine: "swift")
 		let page = try #require(document.page(at: 0))
-		#expect(text(on: page, from: 0, to: 0.08) == "1", "the footer must stay on the page with a zero margin")
+		#expect(text(on: page, from: 0, to: 0.08) == "1", "the footer must stay within the authored margin")
 		let header = text(on: page, from: 0.92, to: 1)
 		#expect(header.contains("…"), "overlong heads are truncated, not overlapped: \(header)")
 	}

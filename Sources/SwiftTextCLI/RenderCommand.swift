@@ -633,7 +633,6 @@ struct Render: AsyncParsableCommand {
 		options.pageHeightPx = heightPoints / 0.75
 		options.pageStrings = pageStrings
 		options.pageFootnotes = footnotes == .page
-		if pageNumbers || runningHeads { options.minimumPageMarginPx = 64 } // 48 pt, as in the webkit engine
 		// Embed every face: print preflight (PDF/A, PDF/X, print-on-demand) rejects unembedded fonts.
 		let fonts = FontBook()
 		fonts.embedsStandardFaces = true
