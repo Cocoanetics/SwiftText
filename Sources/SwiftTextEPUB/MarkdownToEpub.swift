@@ -37,15 +37,21 @@ public struct EpubOptions: Sendable {
 	/// the reading system's own contents list — but out of the spine, so readers
 	/// page from the title page straight into the first chapter. Default: `true`.
 	public var tocPage: Bool
+	/// The contents page's title, such as `"Contents"`: the heading of the nav
+	/// document's table of contents, its `<title>` and the `toc` landmark.
+	/// `nil` or blank keeps the book title as the heading and the `dc:language`
+	/// label ("Table of Contents", "Inhalt", …) for the other two. Default: `nil`.
+	public var tocTitle: String?
 
 	public init(chapterLevel: Int = 1, tocDepth: Int = 0, userCSS: String? = nil, linkCitations: Bool = false, baseURL: URL? = nil,
-	            tocPage: Bool = true) {
+	            tocPage: Bool = true, tocTitle: String? = nil) {
 		self.chapterLevel = chapterLevel
 		self.tocDepth = tocDepth
 		self.userCSS = userCSS
 		self.linkCitations = linkCitations
 		self.baseURL = baseURL
 		self.tocPage = tocPage
+		self.tocTitle = tocTitle
 	}
 }
 
@@ -108,6 +114,6 @@ public enum MarkdownToEpub {
 			chapters[index].bodyXHTML = collector.rewrite(chapters[index].bodyXHTML)
 		}
 		return EpubPackageBuilder.build(metadata: metadata, chapters: chapters, cover: cover, images: collector.images, userCSS: options.userCSS,
-		                                 tocPage: options.tocPage)
+		                                 tocPage: options.tocPage, tocTitle: options.tocTitle)
 	}
 }

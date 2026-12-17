@@ -273,6 +273,38 @@ struct EpubTests {
 		expectWellFormedXML(nav, "nav.xhtml")
 	}
 
+	@Test("tocTitle names the contents page: its heading, its title and the toc landmark")
+	func tocTitle() {
+		let files = MarkdownToEpub.makeFiles("# A\n\nx\n\n# B\n\ny", metadata: fixedMetadata(language: "de"), options: EpubOptions(tocTitle: "Contents & <More>"))
+		let nav = string(file(files, "OEBPS/nav.xhtml"))
+		expectWellFormedXML(nav, "nav.xhtml")
+		#expect(nav.contains("<title>Contents &amp; &lt;More&gt;</title>"))
+		#expect(nav.contains("<nav epub:type=\"toc\" id=\"toc\" role=\"doc-toc\">\n<h1>Contents &amp; &lt;More&gt;</h1>"))
+		#expect(nav.contains("<a href=\"nav.xhtml#toc\" epub:type=\"toc\">Contents &amp; &lt;More&gt;</a>"))
+		#expect(!nav.contains("Inhalt") && !nav.contains("<h1>Test Book</h1>"))
+		// The other landmarks keep the book's language, and the NCX keeps the book title.
+		#expect(nav.contains("epub:type=\"titlepage\">Titelseite</a>"))
+		#expect(string(file(files, "OEBPS/toc.ncx")).contains("<docTitle><text>Test Book</text></docTitle>"))
+	}
+
+	@Test("without a tocTitle, or a blank one, the contents page keeps the book title and the language label",
+	      arguments: [nil, "", "  "])
+	func defaultTocTitle(tocTitle: String?) {
+		let files = MarkdownToEpub.makeFiles("# A\n\nx", metadata: fixedMetadata(), options: EpubOptions(tocTitle: tocTitle))
+		let nav = string(file(files, "OEBPS/nav.xhtml"))
+		#expect(nav.contains("<title>Table of Contents</title>"))
+		#expect(nav.contains("<h1>Test Book</h1>"))
+		#expect(nav.contains("epub:type=\"toc\">Table of Contents</a>"))
+	}
+
+	@Test("tocTitle is trimmed, and still names a contents page kept out of the reading order")
+	func tocTitleWithoutTocPage() {
+		let files = MarkdownToEpub.makeFiles("# A\n\nx", metadata: fixedMetadata(), options: EpubOptions(tocPage: false, tocTitle: " Contents\n"))
+		let nav = string(file(files, "OEBPS/nav.xhtml"))
+		#expect(nav.contains("<title>Contents</title>") && nav.contains("<h1>Contents</h1>"))
+		#expect(!nav.contains("epub:type=\"toc\">"))
+	}
+
 	// MARK: - Citations
 
 	@Test("linkCitations links across chapter files and anchors the source list")
