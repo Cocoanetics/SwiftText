@@ -246,14 +246,15 @@ struct SVGImageTests {
 	@Test("Zero-sized and hidden SVG draw nothing and reserve no space", arguments: [
 		#"width="0" height="0" style="position:absolute""#,
 		#"width="0" height="100""#, #"width="100" height="0""#,
-		#"viewBox="0 0 100 100" style="width:0px;height:100px""#, "hidden"
+		#"viewBox="0 0 100 100" style="width:0px;height:100px""#, #"hidden="""#
 	])
 	func emptySVG(attributes: String) async throws {
 		var warnings: [String] = []
 		let options = RenderOptions(pageHeightPx: nil, compressStreams: false)
-		let pdf = try await HTMLRenderer.renderPDF(html: """
+		let html = """
 		<p>Before</p><svg \(attributes)><defs><linearGradient id="g"/></defs></svg><p>After</p>
-		""", options: options, warningHandler: { warnings.append($0) })
+		"""
+		let pdf = try await HTMLRenderer.renderPDF(html: html, options: options, warningHandler: { warnings.append($0) })
 		#expect(warnings.isEmpty)
 		#expect(pdf.range(of: Data("0.9 0.9 0.9 rg".utf8)) == nil)
 		#if canImport(CoreGraphics)
@@ -262,7 +263,9 @@ struct SVGImageTests {
 			let provider = try #require(CGDataProvider(data: data as CFData))
 			return try #require(CGPDFDocument(provider)?.page(at: 1)).getBoxRect(.mediaBox).height
 		}
-		#expect(try pageHeight(pdf) == pageHeight(baseline))
+		let actualHeight = try pageHeight(pdf)
+		let baselineHeight = try pageHeight(baseline)
+		#expect(actualHeight == baselineHeight)
 		#endif
 	}
 

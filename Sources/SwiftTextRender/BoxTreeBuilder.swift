@@ -22,6 +22,12 @@ public enum BoxTreeBuilder {
 	) -> Box? {
 		let style = element.computedStyle
 		if style.display == .none { return nil }
+		// A disabled SVG must not create an anonymous inline block between
+		// paragraphs: even a zero-height block would separate their margins.
+		if element.localName == "svg",
+		   style.width.resolved(percentageBasis: 1) == 0 || style.height.resolved(percentageBasis: 1) == 0 {
+			return nil
+		}
 
 		// Replaced <img>/<svg>: a leaf carrying the decoded image or a visible
 		// placeholder when its source cannot be rendered. Like any inline
