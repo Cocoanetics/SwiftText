@@ -110,6 +110,10 @@ struct Render: AsyncParsableCommand {
 	@Option(name: .long, help: "For PDF output, the rendering engine: webkit (macOS only, full CSS) or swift (cross-platform, no WebKit). Defaults to webkit on macOS, swift elsewhere.")
 	var engine: RenderEngine = .platformDefault
 
+	@Flag(name: .long, help: ArgumentHelp("For PDF output, use fixed dates and a content-derived WebKit file ID. "
+	                        + "SOURCE_DATE_EPOCH pins the dates when set; otherwise --deterministic uses the Unix epoch. Default: preserve engine metadata."))
+	var deterministic: Bool = false
+
 	@Option(name: .long, help: "For PDF output (swift engine), a TrueType/OpenType file used instead of the default sans-serif and serif. One file for bold and italic too; @font-face for families.")
 	var font: String?
 
@@ -271,6 +275,7 @@ struct Render: AsyncParsableCommand {
 			try writeString(html, to: outputURL)
 			print(outputURL.path)
 		case .pdf:
+			let metadataDate = try PDFReproducibility.date(deterministic: deterministic)
 			// The contents' page numbers and the running chapter need the pagination:
 			// render once with fixed-width placeholders, read where each heading
 			// landed, then render again with the numbers (same layout, so the pages
@@ -301,6 +306,13 @@ struct Render: AsyncParsableCommand {
 				}
 				rendered = try await renderPDF(html: html, baseURL: baseURL, title: resolvedTitle, authors: author, userCSS: userCSS, pageStrings: strings)
 			}
+			#if os(macOS)
+			if engine == .webkit, let metadataDate {
+				rendered.data = try PDFCatalogLanguage.normalizingMetadata(in: rendered.data, date: metadataDate)
+			}
+			#else
+			_ = metadataDate
+			#endif
 			try writeData(rendered.data, to: outputURL)
 			print(outputURL.path)
 		case .docx:
@@ -604,7 +616,7 @@ struct Render: AsyncParsableCommand {
 		                                    mirrored: mirroredHeads, numberFromChapter: numberFromChapter,
 		                                    headings: preparation.headings, titleSection: titleSection,
 		                                    outline: PDFOutlineBuilder.entries(for: headings, in: exported.data), blankPages: exported.blankPages)
-			.settingPDFMetadata(title: title, authors: authors, language: language)
+			.settingPDFMetadata(title: title, authors: authors, language: language, date: PDFReproducibility.date(deterministic: deterministic))
 		return (data, exported.anchorPages, 0)
 	}
 	#endif
@@ -616,6 +628,7 @@ struct Render: AsyncParsableCommand {
 		let widthPoints = landscape ? size.height : size.width
 		let heightPoints = landscape ? size.width : size.height
 		var options = RenderOptions()
+		options.metadataDate = try PDFReproducibility.date(deterministic: deterministic)
 		options.pageWidthPx = widthPoints / 0.75 // points → CSS pixels
 		options.pageHeightPx = heightPoints / 0.75
 		options.pageStrings = pageStrings
@@ -650,10 +663,14 @@ struct Render: AsyncParsableCommand {
 private extension Data {
 	/// Applies metadata after WebKit's print pipeline has produced the PDF while
 	/// preserving its existing producer and date attributes.
-	func settingPDFMetadata(title: String, authors: [String], language: String) -> Data {
+	func settingPDFMetadata(title: String, authors: [String], language: String, date: Date?) -> Data {
 		guard let document = PDFDocument(data: self) else { return self }
 		var attributes = document.documentAttributes ?? [:]
 		attributes[PDFDocumentAttribute.titleAttribute] = title
+		if let date {
+			attributes[PDFDocumentAttribute.creationDateAttribute] = date
+			attributes[PDFDocumentAttribute.modificationDateAttribute] = date
+		}
 		if !authors.isEmpty {
 			attributes[PDFDocumentAttribute.authorAttribute] = authors.joined(separator: "; ")
 		}

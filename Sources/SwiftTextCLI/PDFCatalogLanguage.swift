@@ -9,9 +9,82 @@
 //
 
 import Foundation
+#if os(macOS)
+import CryptoKit
+#endif
 
 /// Writes a BCP-47 language tag into a PDF's catalog `/Lang` entry.
 enum PDFCatalogLanguage {
+	#if os(macOS)
+	/// Quartz uses a classic xref table. Patch only its Info strings and trailer
+	/// IDs, keeping every replacement the same size so stream bytes and offsets
+	/// remain intact. Visit older revisions too: superseded metadata is still
+	/// part of the file and must not contain volatile dates or identifiers.
+	static func normalizingMetadata(in data: Data, date: Date) throws -> Data {
+		guard var offset = startXRefOffset(in: data) else { throw MetadataError.unsupportedPDF }
+		var tables: [CrossReference] = []
+		var visited = Set<Int>()
+		while visited.insert(offset).inserted {
+			guard let table = crossReferenceTable(in: data, at: offset) else { throw MetadataError.unsupportedPDF }
+			tables.append(table)
+			guard let previous = table.previous else { break }
+			offset = previous
+		}
+		var result = data
+		var idRanges: [Range<Int>] = []
+		var infoNumbers = Set<Int>()
+		for table in tables {
+			if let number = trailerInteger("Info", in: table.trailer, pattern: "/Info\\s+(\\d+)\\s+\\d+\\s+R") { infoNumbers.insert(number) }
+			if let token = langToken(in: table.trailer, name: "ID") {
+				var cursor = token.upperBound
+				skipWhitespace(in: table.trailer, at: &cursor)
+				guard cursor < table.trailer.count, table.trailer[cursor] == 0x5B else { throw MetadataError.unsupportedPDF }
+				cursor += 1
+				for _ in 0 ..< 2 {
+					guard let value = pdfValue(in: table.trailer, from: cursor) else { throw MetadataError.unsupportedPDF }
+					let range = (table.trailerOffset + value.lowerBound) ..< (table.trailerOffset + value.upperBound)
+					guard range.count >= 34 else { throw MetadataError.unsupportedPDF }
+					idRanges.append(range)
+					result.replaceSubrange(range, with: padded(Data(("<" + String(repeating: "0", count: 32) + ">").utf8), to: range.count))
+					cursor = value.upperBound
+				}
+			}
+		}
+		let formatter = DateFormatter()
+		formatter.locale = Locale(identifier: "en_US_POSIX")
+		formatter.timeZone = TimeZone(secondsFromGMT: 0)
+		formatter.dateFormat = "'D:'yyyyMMddHHmmss'Z'"
+		let fixedDate = Data(("(" + formatter.string(from: date) + ")").utf8)
+		for table in tables {
+			for number in infoNumbers {
+				guard let start = table.objects[number], let info = objectDictionary(in: data, at: start, number: number),
+				      let body = data.range(of: info, in: start ..< data.count) else { continue }
+				for name in ["CreationDate", "ModDate"] {
+					guard let token = langToken(in: info, name: name), let value = pdfValue(in: info, from: token.upperBound) else { continue }
+					guard value.count >= fixedDate.count else { throw MetadataError.unsupportedPDF }
+					let range = (body.lowerBound + value.lowerBound) ..< (body.lowerBound + value.upperBound)
+					result.replaceSubrange(range, with: padded(fixedDate, to: range.count))
+				}
+			}
+		}
+		// Hash after neutralizing all IDs; hashing the original random ID would
+		// just replace one random identifier with another.
+		let identifier = SHA256.hash(data: result).prefix(16).map { String(format: "%02x", $0) }.joined()
+		for range in idRanges {
+			result.replaceSubrange(range, with: padded(Data("<\(identifier)>".utf8), to: range.count))
+		}
+		return result
+	}
+
+	private static func padded(_ data: Data, to count: Int) -> Data {
+		data + Data(repeating: 0x20, count: count - data.count)
+	}
+
+	private enum MetadataError: LocalizedError {
+		case unsupportedPDF
+		var errorDescription: String? { "Cannot normalize the generated PDF's metadata for deterministic output." }
+	}
+	#endif
 
 	/// `data` with `/Lang` set to `language`. A tag that is already current, or a
 	/// file whose catalog can't be found, is returned unchanged.
@@ -68,11 +141,15 @@ enum PDFCatalogLanguage {
 	}
 
 	/// `/Lang` as its own name, not the start of a longer name.
-	private static func langToken(in data: Data) -> Range<Int>? {
-		let token = Array("/Lang".utf8)
+	private static func langToken(in data: Data, name: String = "Lang") -> Range<Int>? {
+		let token = Array("/\(name)".utf8)
 		guard data.count >= token.count else { return nil }
 		var index = 0
 		while index + token.count <= data.count {
+			if data[index] == 0x28, let string = literalString(in: data, from: index) {
+				index = string.upperBound
+				continue
+			}
 			if data[index ..< index + token.count].elementsEqual(token) {
 				let follows = index + token.count
 				let boundedBefore = index == 0 || isDelimiter(data[index - 1])
@@ -142,6 +219,7 @@ enum PDFCatalogLanguage {
 		var objects: [Int: Int]
 		var trailer: Data
 		var previous: Int?
+		var trailerOffset: Int = 0
 
 		func offset(of number: Int) -> Int? { objects[number] }
 
@@ -172,7 +250,9 @@ enum PDFCatalogLanguage {
 		guard hasPrefix("xref", data, at: cursor) else { return nil }
 		cursor += 4
 		var objects: [Int: Int] = [:]
-		while cursor < data.count, !hasPrefix("trailer", data, at: cursor) {
+		while cursor < data.count {
+			skipWhitespace(in: data, at: &cursor)
+			if hasPrefix("trailer", data, at: cursor) { break }
 			guard let start = integer(in: data, at: &cursor), let count = integer(in: data, at: &cursor) else { return nil }
 			skipWhitespace(in: data, at: &cursor)
 			for number in start ..< start + count {
@@ -186,7 +266,7 @@ enum PDFCatalogLanguage {
 		guard hasPrefix("trailer", data, at: cursor) else { return nil }
 		cursor += 7
 		guard let trailer = dictionary(in: data, from: cursor) else { return nil }
-		return CrossReference(objects: objects, trailer: Data(data[trailer]), previous: trailerInteger("Prev", in: Data(data[trailer])))
+		return CrossReference(objects: objects, trailer: Data(data[trailer]), previous: trailerInteger("Prev", in: Data(data[trailer])), trailerOffset: trailer.lowerBound)
 	}
 
 	private struct RootObject {

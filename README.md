@@ -409,6 +409,14 @@ The `pdf` and `render` commands render via **WebKit** by default on macOS and vi
 the pure-Swift **SwiftTextRender** engine everywhere else (`--engine swift` selects
 it on macOS too; `--engine webkit` is rejected off macOS).
 
+For reproducible PDF builds, use `swifttext render notes.md -o notes.pdf --deterministic`.
+This fixes creation and modification dates at the Unix epoch and derives WebKit's
+file ID from the PDF content. Set `SOURCE_DATE_EPOCH` to a non-negative integer
+number of Unix seconds to use that date instead (with or without the flag).
+Without either, each engine keeps its usual metadata. Swift font resources are
+always emitted in a stable order. Byte identity assumes the same fonts, resources,
+rendering options and platform/toolchain; it is not guaranteed across OS versions.
+
 Examples:
 
 ```bash
