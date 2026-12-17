@@ -198,6 +198,48 @@ struct SVGImageTests {
 	}
 
 	#if canImport(CoreGraphics)
+	@Test("Inline SVG resolves its viewport after CSS sizing", arguments: [
+		("width:200px;height:100px", false),
+		("width:200px;height:100px", true),
+		("width:50%;height:100px", false),
+		("width:50%;height:100px", true),
+		("width:300px;height:100px;max-width:200px", false),
+		("width:100px;height:100px;min-width:200px", true)
+	])
+	func cssViewport(css: String, block: Bool) async throws {
+		let pdf = try await HTMLRenderer.renderPDF(html: """
+		<div style="width:400px"><svg viewBox="0 0 100 100" style="\(css);display:\(block ? "block" : "inline")">
+		<circle cx="50" cy="50" r="40" fill="red"/></svg></div>
+		""")
+		let circle = try redBounds(in: pdf)
+		#expect(abs(circle.width - 60) <= 1)
+		#expect(abs(circle.height - 60) <= 1)
+	}
+
+	@Test("CSS-sized inline SVG honors preserveAspectRatio", arguments: [
+		("xMidYMid meet", 60), ("xMinYMin meet", 60), ("none", 120), ("xMidYMid slice", 120)
+	])
+	func cssAspectRatio(aspect: String, width: Int) async throws {
+		let pdf = try await HTMLRenderer.renderPDF(html: """
+		<svg viewBox="0 0 100 100" preserveAspectRatio="\(aspect)" style="width:200px;height:100px">
+		<circle cx="50" cy="50" r="40" fill="red"/></svg>
+		""")
+		let circle = try redBounds(in: pdf)
+		#expect(abs(circle.width - width) <= 1)
+		#expect(abs(circle.height - (aspect.hasSuffix("slice") ? 75 : 60)) <= 1)
+	}
+
+	@Test("CSS-sized SVG without a viewBox keeps its user units")
+	func cssViewportWithoutViewBox() async throws {
+		let pdf = try await HTMLRenderer.renderPDF(html: """
+		<svg width="100" height="100" style="width:200px;height:100px">
+		<circle cx="50" cy="50" r="40" fill="red"/></svg>
+		""")
+		let circle = try redBounds(in: pdf)
+		#expect(abs(circle.width - 60) <= 1)
+		#expect(abs(circle.height - 60) <= 1)
+	}
+
 	@Test("Issue 295: the Markdown's inline SVG paints a 100 CSS pixel red square", arguments: [
 		(#"width="100" height="100" viewBox="0 0 100 100""#, "M0 0H100V100H0Z"),
 		(#"width="100" height="100""#, "M0 0H100V100H0Z"),

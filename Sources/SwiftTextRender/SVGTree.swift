@@ -70,6 +70,7 @@ struct SVGTree {
 	var width: Double
 	var height: Double
 	var viewBox: (x: Double, y: Double, width: Double, height: Double)
+	var hasViewBox = false
 	var alignX = Align.mid
 	var alignY = Align.mid
 	var slice = false
@@ -529,6 +530,7 @@ extension SVGTree {
 		var viewBox: (x: Double, y: Double, width: Double, height: Double)?
 		let box = SVGScanner.numbers(root.attributes["viewBox"] ?? "")
 		if box.count == 4, box[2] > 0, box[3] > 0 { viewBox = (box[0], box[1], box[2], box[3]) }
+		hasViewBox = viewBox != nil
 
 		var width = SVGValues.length(root.attributes["width"])
 		var height = SVGValues.length(root.attributes["height"])

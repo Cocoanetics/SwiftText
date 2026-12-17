@@ -411,6 +411,7 @@ public final class Painter {
 	private func drawImage(_ image: DecodedImage, x: Double, top: Double, width: Double, height: Double,
 	                       clippedTo clip: RoundedBox? = nil) {
 		guard width > 0, height > 0 else { return }
+		let image = image.svgTree.map { SVGImage.render($0, viewport: (width, height)) } ?? image
 		let yUpBottom = geometry.pageHeightPx - pageY(top) - height
 
 		stream.pushState()

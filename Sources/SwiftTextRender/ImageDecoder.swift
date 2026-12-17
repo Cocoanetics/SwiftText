@@ -29,6 +29,8 @@ public struct DecodedImage {
 	let dependencies: [PDFStream]
 	/// Called once `dependencies` have object numbers, to fill in references to them.
 	let link: (() -> Void)?
+	/// Inline SVG keeps its user-space paths until the CSS viewport is known.
+	var svgTree: SVGTree?
 
 	init(width: Int, height: Int, pdfStream: PDFStream?, softMask: PDFStream? = nil,
 	     dependencies: [PDFStream] = [], link: (() -> Void)? = nil) {

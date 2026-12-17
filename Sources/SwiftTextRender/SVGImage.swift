@@ -23,12 +23,26 @@ enum SVGImage {
 		return decode(root, warningHandler: warningHandler)
 	}
 
-	static func decode(_ root: SVGXMLElement, warningHandler: ((String) -> Void)?) -> DecodedImage? {
+	static func decode(_ root: SVGXMLElement, warningHandler: ((String) -> Void)?, usesCSSViewport: Bool = false) -> DecodedImage? {
 		guard let tree = SVGTree(root: root) else { return nil }
 		if let warningHandler {
 			for feature in unsupportedFeatures(in: root).sorted() {
 				warningHandler("SVG feature \(feature) is unsupported by the swift PDF engine; rendering supported content only")
 			}
+		}
+		var image = render(tree)
+		if usesCSSViewport { image.svgTree = tree }
+		return image
+	}
+
+	/// Build the viewBox transform against the used CSS content size. An SVG
+	/// without a viewBox keeps its user units instead of scaling its paths.
+	static func render(_ source: SVGTree, viewport: (width: Double, height: Double)? = nil) -> DecodedImage {
+		var tree = source
+		if let viewport {
+			tree.width = viewport.width
+			tree.height = viewport.height
+			if !tree.hasViewBox { tree.viewBox = (0, 0, viewport.width, viewport.height) }
 		}
 		let width = max(1, Int(tree.width.rounded()))
 		let height = max(1, Int(tree.height.rounded()))
