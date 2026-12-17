@@ -84,7 +84,8 @@ public final class FontResourceBuilder {
 
 	/// Create the PDF font objects. Call once after all pages are painted.
 	func finalize() {
-		for (key, font) in standardFonts {
+		for key in standardFonts.keys.sorted() {
+			let font = standardFonts[key]!
 			let dictionary = PDFDictionary([
 				("Type", "/Font"),
 				("Subtype", "/Type1"),
@@ -103,7 +104,8 @@ public final class FontResourceBuilder {
 			pdf.addObject(dictionary)
 			fontSubdictionary[resourceNames[key]!] = dictionary.reference
 		}
-		for (key, font) in embeddedFonts {
+		for key in embeddedFonts.keys.sorted() {
+			let font = embeddedFonts[key]!
 			fontSubdictionary[resourceNames[key]!] = buildType0Font(font, glyphs: usedGlyphs[key] ?? [:]).reference
 		}
 	}
