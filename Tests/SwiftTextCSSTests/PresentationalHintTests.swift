@@ -53,6 +53,21 @@ struct PresentationalHintTests {
 		#expect(style(Element("td", ["width": "wide"])).width == .auto)
 	}
 
+	@Test("SVG dimension hints preserve CSS units and yield to author rules")
+	func svgDimensions() {
+		let svg = Element("svg", ["width": "100%", "height": "1em", "style": "font-size:32px"])
+		#expect(style(svg).width == .percent(100))
+		#expect(style(svg).height == .px(32))
+		#expect(style(Element("svg", ["width": "1ex", "style": "font-size:32px"])).width == .px(16))
+		#expect(style(Element("svg", ["width": "1rem"])).width == .px(16))
+		#expect(style(Element("svg", ["width": "24"])).width == .px(24))
+		#expect(style(Element("svg", ["width": "0"])).width == .px(0))
+		#expect(style(Element("svg", ["width": "-1"])).width == .auto)
+		#expect(style(Element("svg", ["width": "1em; color:red"])).width == .auto)
+		let override = StyleResolver(authorStyleSheets: ["svg { width:80px }"])
+		#expect(style(svg, resolver: override).width == .px(80))
+	}
+
 	@Test("Table attributes: cellspacing, cellpadding, border, bgcolor and align")
 	func tableAttributes() {
 		let table = Element("table", ["cellspacing": "0", "cellpadding": "7", "border": "2",

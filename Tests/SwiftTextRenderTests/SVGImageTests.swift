@@ -189,7 +189,10 @@ struct SVGImageTests {
 		(#"viewBox="10 20 100 50""#, "", 100.0, 50.0),
 		(#"viewBox="0 0 100 50" width="80""#, "", 80.0, 40.0),
 		(#"viewBox="0 0 100 50""#, "width: 60px", 60.0, 30.0),
-		(#"viewBox="0 0 100 50""#, "display: block; width: 60px", 60.0, 30.0)
+		(#"viewBox="0 0 100 50""#, "display: block; width: 60px", 60.0, 30.0),
+		(#"width="1em" height="1em" viewBox="0 0 24 24""#, "font-size:32px", 32.0, 32.0),
+		(#"width="1ex" height="1ex" viewBox="0 0 24 24""#, "font-size:32px", 16.0, 16.0),
+		(#"width="0" height="100" viewBox="0 0 100 100""#, "width:100px", 100.0, 100.0)
 	])
 	func inlineSize(attributes: String, css: String, width: Double, height: Double) async throws {
 		let html = #"<svg \#(attributes) style="\#(css)"><rect width="100" height="50"/></svg>"#
@@ -264,6 +267,19 @@ struct SVGImageTests {
 	}
 
 	#if canImport(CoreGraphics)
+	@Test("Responsive SVG width attributes fit the HTML column", arguments: [("100%", 300, 120), ("50%", 150, 60)])
+	func responsiveSVG(width: String, pixelWidth: Int, pixelHeight: Int) async throws {
+		var warnings: [String] = []
+		let pdf = try await HTMLRenderer.renderPDF(html: """
+		<div style="width:400px"><svg width="\(width)" viewBox="0 0 1000 400">
+		<rect width="1000" height="400" fill="red"/></svg></div>
+		""", warningHandler: { warnings.append($0) })
+		#expect(warnings.isEmpty)
+		let red = try redBounds(in: pdf)
+		#expect(abs(red.width - pixelWidth) <= 1)
+		#expect(abs(red.height - pixelHeight) <= 1)
+	}
+
 	@Test("Inline currentColor inherits HTML color and keeps SVG overrides", arguments: ["fill", "stroke"], ["ancestor", "stylesheet", "root", "child"])
 	func inlineCurrentColor(paint: String, source: String) async throws {
 		let ancestorColor = source == "ancestor" ? "#d00000" : "blue"
