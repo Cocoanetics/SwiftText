@@ -445,6 +445,7 @@ extension LayoutEngine {
 				            width: leadingMargin + style.fontSize + trailingMargin, style: style, href: nil, tokenIndex: tokenIndex)
 			case .image(let image, let style, let href):
 				let metrics = replacedBoxMetrics(of: image, style: style, containingWidth: contentWidth)
+				if metrics.width == 0, metrics.height == 0 { continue }
 				// `finishLine` decides the vertical position.
 				placeAtomic(.image(image, metrics, top: 0), width: metrics.width, style: style, href: href, tokenIndex: tokenIndex)
 			case .block(let block, let style):

@@ -22,12 +22,18 @@ public enum BoxTreeBuilder {
 	) -> Box? {
 		let style = element.computedStyle
 		if style.display == .none { return nil }
+		// A disabled SVG must not create an anonymous inline block between
+		// paragraphs: even a zero-height block would separate their margins.
+		if element.localName == "svg",
+		   style.width.resolved(percentageBasis: 1) == 0 || style.height.resolved(percentageBasis: 1) == 0 {
+			return nil
+		}
 
-		// Replaced <img>: a leaf carrying the decoded image or a visible
+		// Replaced <img>/<svg>: a leaf carrying the decoded image or a visible
 		// placeholder when its source cannot be rendered. Like any inline
 		// element it sits in the line, unless it is styled block-level.
-		if element.localName == "img" {
-			let image = loadImage(
+		if element.localName == "img" || element.localName == "svg" {
+			let image = element.localName == "svg" ? loadInlineSVG(element, warningHandler: warningHandler) : loadImage(
 				source: element.attributeValue("src"),
 				baseURL: baseURL,
 				loadedImages: loadedImages,
@@ -220,13 +226,17 @@ public enum BoxTreeBuilder {
 		warningHandler: ((String) -> Void)?
 	) -> DecodedImage {
 		let source = rawSource?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+		let svgWarning: ((String) -> Void)? = warningHandler.map { handler in
+			let context = source.hasPrefix("data:") ? "image data URI" : "image source '\(source)'"
+			return { handler("\(context): \($0)") }
+		}
 		guard !source.isEmpty else {
 			warningHandler?("an <img> element has no source; rendering a placeholder")
 			return missingImagePlaceholder()
 		}
 
 		if source.hasPrefix("data:") {
-			guard let image = ImageDecoder.decode(dataURI: source) else {
+			guard let image = ImageDecoder.decode(dataURI: source, warningHandler: svgWarning) else {
 				warningHandler?("image data URI could not be decoded; rendering a placeholder")
 				return missingImagePlaceholder()
 			}
@@ -258,12 +268,44 @@ public enum BoxTreeBuilder {
 			}
 		}
 
-		guard let image = ImageDecoder.decode(data) else {
+		guard let image = ImageDecoder.decode(data, warningHandler: svgWarning) else {
 			warningHandler?("image source '\(source)' has an unsupported format; rendering a placeholder")
 			return missingImagePlaceholder()
 		}
 		if image.pdfStream == nil {
 			warningHandler?("image source '\(source)' uses an unsupported image variant; rendering a placeholder")
+		}
+		return image
+	}
+
+	/// Adapt the HTML DOM directly, avoiding a lossy HTML/XML serialization.
+	private static func loadInlineSVG(_ element: StyledElement, warningHandler: ((String) -> Void)?) -> DecodedImage {
+		func xml(_ element: StyledElement, depth: Int) -> SVGXMLElement? {
+			guard depth < SVGXML.maxDepth else { return nil }
+			var attributes: [String: String] = [:]
+			for (key, value) in element.domElement.attributes {
+				guard let key = key as? String, let value = value as? String else { continue }
+				// HTML parsers fold attribute names; SVG's viewBox is case-sensitive.
+				let name = key.lowercased()
+				attributes[name == "viewbox" ? "viewBox" : name == "preserveaspectratio" ? "preserveAspectRatio" : name] = value
+			}
+			let node = SVGXMLElement(name: element.localName, attributes: attributes)
+			for child in element.elementChildren {
+				guard let converted = xml(child, depth: depth + 1) else { return nil }
+				node.children.append(converted)
+			}
+			return node
+		}
+		let color = element.computedStyle.color
+		let svgWarning: ((String) -> Void)? = warningHandler.map { handler in
+			let context = element.attributeValue("id").map { "inline <svg id='\($0)'>" } ?? "inline <svg>"
+			return { handler("\(context): \($0)") }
+		}
+		guard let root = xml(element, depth: 0),
+		      let image = SVGImage.decode(root, warningHandler: svgWarning, usesCSSViewport: true,
+		                                  inheritedColor: SVGColor(red: color.red, green: color.green, blue: color.blue)) else {
+			warningHandler?("inline <svg> could not be decoded; rendering a placeholder")
+			return missingImagePlaceholder()
 		}
 		return image
 	}

@@ -45,6 +45,7 @@ private struct PresentationalHints {
 		case "thead", "tbody", "tfoot", "tr": rowOrGroup()
 		case "td", "th": cell()
 		case "img": image()
+		case "svg": svg()
 		case "div": textAlign(legacy: true)
 		case "p", "h1", "h2", "h3", "h4", "h5", "h6": textAlign(legacy: false)
 		case "font": font()
@@ -110,6 +111,29 @@ private struct PresentationalHints {
 			if let border = Self.tableBorder(of: table), border > 0 {
 				css.append("border: 1px inset \(Self.color(table.attributeValue("bordercolor")) ?? "gray")")
 			}
+		}
+	}
+
+	/// SVG dimensions are CSS lengths, unlike HTML image attributes: retain
+	/// percentages and font-relative units until the normal cascade resolves them.
+	private mutating func svg() {
+		for name in ["width", "height"] {
+			guard let text = attribute(name) else { continue }
+			let tokens = tokenizeComponentValues(text, skipComments: true).filter { !$0.isWhitespaceOrComment }
+			guard tokens.count == 1 else { continue }
+			let value: String
+			switch tokens[0].token {
+			case .number(let amount, _, _) where amount.isFinite && amount >= 0:
+				value = "\(min(amount, 100_000))px"
+			case .percentage(let amount, _, _) where amount.isFinite && amount >= 0:
+				value = "\(amount)%"
+			case .dimension(let amount, _, _, let unit) where amount.isFinite && amount >= 0:
+				let unit = unit.asciiLowercased
+				guard absoluteLengthFactor(unit) != nil || ["em", "ex", "rem", "ch"].contains(unit) else { continue }
+				value = "\(amount)\(unit)"
+			default: continue
+			}
+			css.append("\(name): \(value)")
 		}
 	}
 

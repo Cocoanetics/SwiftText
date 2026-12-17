@@ -3,8 +3,17 @@
 
 import Foundation
 import Testing
+import SwiftTextHTML
+import SwiftTextCSS
 @testable import SwiftTextRender
 @testable import SwiftTextPDFWriter
+
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
+#if canImport(PDFKit)
+import PDFKit
+#endif
 
 @Suite("SVG images")
 struct SVGImageTests {
@@ -132,6 +141,270 @@ struct SVGImageTests {
 	}
 
 	// MARK: - Rendering
+
+	@Test("Oversized SVG attributes and viewBox dimensions use bounded metadata", arguments: [
+		#"width="1e19" height="10""#, #"viewBox="0 0 1e19 1""#,
+		#"width="9223372036854775808" height="10""#, #"width="1e308" height="10""#
+	])
+	func oversizedDimensions(attributes: String) async throws {
+		let svg = #"<svg \#(attributes)><path d="M0 0H10V10H0Z"/></svg>"#
+		let image = try #require(ImageDecoder.decode(Data(svg.utf8)))
+		#expect(image.width == 100_000)
+		#expect(image.pdfStream != nil)
+		let pdf = try await HTMLRenderer.renderPDF(html: svg)
+		#expect(pdf.starts(with: Data("%PDF".utf8)))
+	}
+
+	@Test("CSS viewport sizes beyond Int.max cannot trap SVG painting")
+	func oversizedCSSViewport() async throws {
+		let pdf = try await HTMLRenderer.renderPDF(html: """
+		<svg viewBox="0 0 10 10" style="width:1e19px;height:10px"><path d="M0 0H10V10H0Z"/></svg>
+		""")
+		#expect(pdf.starts(with: Data("%PDF".utf8)))
+		let tree = try #require(SVGTree(data: Data(#"<svg viewBox="0 0 10 10"/>"#.utf8)))
+		#expect(SVGImage.render(tree, viewport: (1e19, 10)).width == 100_000)
+		#expect(SVGImage.render(tree, viewport: (10, 1e19)).height == 100_000)
+		#expect(ImageDecoder.decode(Data(#"<svg width="1e308in" height="10"/>"#.utf8)) == nil)
+	}
+
+	@Test("SVG metadata and inline box CSS do not produce unsupported warnings", arguments: [false, true])
+	func harmlessSVGFeatures(referenced: Bool) async throws {
+		let svg = """
+		<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xml:space="preserve"
+		version="1.1" focusable="false" viewBox="0 0 100 100"
+		style="enable-background:new 0 0 100 100;vertical-align:middle;margin-right:4px;max-width:100%;min-width:10px">
+		<rect width="100" height="100" fill="red"/></svg>
+		"""
+		let html = referenced ? #"<img src="data:image/svg+xml;base64,\#(Data(svg.utf8).base64EncodedString())">"# : svg
+		var warnings: [String] = []
+		let pdf = try await HTMLRenderer.renderPDF(html: html, warningHandler: { warnings.append($0) })
+		#expect(warnings.isEmpty)
+		#if canImport(CoreGraphics)
+		#expect(try redBounds(in: pdf).count > 5_000)
+		#endif
+	}
+
+	@Test("Inline SVG keeps intrinsic dimensions and CSS sizing", arguments: [
+		(#"width="100" height="50""#, "", 100.0, 50.0),
+		(#"viewBox="10 20 100 50""#, "", 100.0, 50.0),
+		(#"viewBox="0 0 100 50" width="80""#, "", 80.0, 40.0),
+		(#"viewBox="0 0 100 50""#, "width: 60px", 60.0, 30.0),
+		(#"viewBox="0 0 100 50""#, "display: block; width: 60px", 60.0, 30.0),
+		(#"width="1em" height="1em" viewBox="0 0 24 24""#, "font-size:32px", 32.0, 32.0),
+		(#"width="1ex" height="1ex" viewBox="0 0 24 24""#, "font-size:32px", 16.0, 16.0),
+		(#"width="0" height="100" viewBox="0 0 100 100""#, "width:100px", 100.0, 100.0)
+	])
+	func inlineSize(attributes: String, css: String, width: Double, height: Double) async throws {
+		let html = #"<svg \#(attributes) style="\#(css)"><rect width="100" height="50"/></svg>"#
+		let dom = try await DomBuilder(html: Data(html.utf8), baseURL: nil)
+		let styled = StyledElement.build(domElement: try #require(dom.root), resolver: StyleResolver())
+		let root = try #require(BoxTreeBuilder.build(from: styled) as? BlockBox)
+		_ = LayoutEngine(fonts: FontBook()).layout(root: root, contentWidth: 400, originX: 0, originY: 0)
+		func sizes(in box: BlockBox) -> [(Double, Double)] {
+			if let image = box.image {
+				#expect(image.pdfStream != nil)
+				return [(box.width, box.height)]
+			}
+			let inlineSizes = box.lines.flatMap(\.fragments).compactMap { fragment -> (Double, Double)? in
+				guard case .image(let image, let metrics, _) = fragment.inlineControl else { return nil }
+				#expect(image.pdfStream != nil)
+				return (metrics.contentWidth, metrics.contentHeight)
+			}
+			return inlineSizes + box.children.compactMap { $0 as? BlockBox }.flatMap { sizes(in: $0) }
+		}
+		let size = try #require(sizes(in: root).first)
+		#expect(size.0 == width)
+		#expect(size.1 == height)
+	}
+
+	@Test("Unsupported SVG elements and paints warn while supported shapes render", arguments: [false, true])
+	func unsupportedFeatures(referenced: Bool) async throws {
+		let svg = ##"<svg id="mark" width="100" height="100"><text>Unsupported text</text><rect width="100" height="100" fill="#d00000" filter="url(#blur)"/><circle r="5" fill="url(#gradient)"/></svg>"##
+		let html = referenced ? #"<img src="data:image/svg+xml;base64,\#(Data(svg.utf8).base64EncodedString())">"# : svg
+		var warnings: [String] = []
+		let pdf = try await HTMLRenderer.renderPDF(html: html, warningHandler: { warnings.append($0) })
+		#expect(warnings.contains { $0.contains("<text>") })
+		#expect(warnings.contains { $0.contains("'filter'") })
+		#expect(warnings.contains { $0.contains("paint server 'fill'") })
+		#expect(warnings.allSatisfy { $0.contains(referenced ? "image data URI" : "inline <svg id='mark'>") })
+		#if canImport(CoreGraphics)
+		let square = try redBounds(in: pdf)
+		#expect(square.width == 75 && square.height == 75)
+		#endif
+	}
+
+	@Test("An unusable inline SVG warns and draws a placeholder")
+	func invalidInlineSVG() async throws {
+		var warnings: [String] = []
+		let pdf = try await HTMLRenderer.renderPDF(html: #"<svg width="-1" height="100"><path d="M0 0H100V100Z"/></svg>"#,
+		                                          options: RenderOptions(compressStreams: false),
+		                                          warningHandler: { warnings.append($0) })
+		#expect(warnings.contains { $0.contains("inline <svg> could not be decoded") })
+		#expect(pdf.range(of: Data("0.9 0.9 0.9 rg".utf8)) != nil)
+	}
+
+	@Test("Zero-sized and hidden SVG draw nothing and reserve no space", arguments: [
+		#"width="0" height="0" style="position:absolute""#,
+		#"width="0" height="100""#, #"width="100" height="0""#,
+		#"viewBox="0 0 100 100" style="width:0px;height:100px""#, #"hidden="""#
+	])
+	func emptySVG(attributes: String) async throws {
+		var warnings: [String] = []
+		let options = RenderOptions(pageHeightPx: nil, compressStreams: false)
+		let html = """
+		<p>Before</p><svg \(attributes)><defs><linearGradient id="g"/></defs></svg><p>After</p>
+		"""
+		let pdf = try await HTMLRenderer.renderPDF(html: html, options: options, warningHandler: { warnings.append($0) })
+		#expect(warnings.isEmpty)
+		#expect(pdf.range(of: Data("0.9 0.9 0.9 rg".utf8)) == nil)
+		#if canImport(CoreGraphics)
+		let baseline = try await HTMLRenderer.renderPDF(html: "<p>Before</p><p>After</p>", options: options)
+		func pageHeight(_ data: Data) throws -> Double {
+			let provider = try #require(CGDataProvider(data: data as CFData))
+			return try #require(CGPDFDocument(provider)?.page(at: 1)).getBoxRect(.mediaBox).height
+		}
+		let actualHeight = try pageHeight(pdf)
+		let baselineHeight = try pageHeight(baseline)
+		#expect(actualHeight == baselineHeight)
+		#endif
+	}
+
+	#if canImport(CoreGraphics)
+	@Test("Responsive SVG width attributes fit the HTML column", arguments: [("100%", 300, 120), ("50%", 150, 60)])
+	func responsiveSVG(width: String, pixelWidth: Int, pixelHeight: Int) async throws {
+		var warnings: [String] = []
+		let pdf = try await HTMLRenderer.renderPDF(html: """
+		<div style="width:400px"><svg width="\(width)" viewBox="0 0 1000 400">
+		<rect width="1000" height="400" fill="red"/></svg></div>
+		""", warningHandler: { warnings.append($0) })
+		#expect(warnings.isEmpty)
+		let red = try redBounds(in: pdf)
+		#expect(abs(red.width - pixelWidth) <= 1)
+		#expect(abs(red.height - pixelHeight) <= 1)
+	}
+
+	@Test("Inline currentColor inherits HTML color and keeps SVG overrides", arguments: ["fill", "stroke"], ["ancestor", "stylesheet", "root", "child"])
+	func inlineCurrentColor(paint: String, source: String) async throws {
+		let ancestorColor = source == "ancestor" ? "#d00000" : "blue"
+		let rootStyle = source == "root" ? "color: #d00000" : ""
+		let childColor = source == "child" ? ##"color="#d00000""## : ""
+		let css = source == "stylesheet" ? "svg { color: #d00000 }" : ""
+		let paintAttributes = paint == "fill" ? #"fill="currentColor""# : #"fill="none" stroke="currentColor" stroke-width="20""#
+		var warnings: [String] = []
+		let pdf = try await HTMLRenderer.renderPDF(html: """
+		<style>\(css)</style><div style="color:\(ancestorColor)">
+		<svg viewBox="0 0 100 100" style="\(rootStyle)"><g \(childColor)>
+		<rect x="10" y="10" width="80" height="80" \(paintAttributes)/></g></svg></div>
+		""", warningHandler: { warnings.append($0) })
+		#expect(warnings.isEmpty)
+		let red = try redBounds(in: pdf)
+		#expect(red.width >= 59 && red.height >= 59)
+		#expect(red.count > 1_000)
+	}
+
+	@Test("Inline SVG resolves its viewport after CSS sizing", arguments: [
+		("width:200px;height:100px", false),
+		("width:200px;height:100px", true),
+		("width:50%;height:100px", false),
+		("width:50%;height:100px", true),
+		("width:300px;height:100px;max-width:200px", false),
+		("width:100px;height:100px;min-width:200px", true)
+	])
+	func cssViewport(css: String, block: Bool) async throws {
+		var warnings: [String] = []
+		let pdf = try await HTMLRenderer.renderPDF(html: """
+		<div style="width:400px"><svg viewBox="0 0 100 100" style="\(css);display:\(block ? "block" : "inline")">
+		<circle cx="50" cy="50" r="40" fill="red"/></svg></div>
+		""", warningHandler: { warnings.append($0) })
+		#expect(warnings.isEmpty)
+		let circle = try redBounds(in: pdf)
+		#expect(abs(circle.width - 60) <= 1)
+		#expect(abs(circle.height - 60) <= 1)
+	}
+
+	@Test("CSS-sized inline SVG honors preserveAspectRatio", arguments: [
+		("xMidYMid meet", 60), ("xMinYMin meet", 60), ("none", 120), ("xMidYMid slice", 120)
+	])
+	func cssAspectRatio(aspect: String, width: Int) async throws {
+		let pdf = try await HTMLRenderer.renderPDF(html: """
+		<svg viewBox="0 0 100 100" preserveAspectRatio="\(aspect)" style="width:200px;height:100px">
+		<circle cx="50" cy="50" r="40" fill="red"/></svg>
+		""")
+		let circle = try redBounds(in: pdf)
+		#expect(abs(circle.width - width) <= 1)
+		#expect(abs(circle.height - (aspect.hasSuffix("slice") ? 75 : 60)) <= 1)
+	}
+
+	@Test("CSS-sized SVG without a viewBox keeps its user units")
+	func cssViewportWithoutViewBox() async throws {
+		let pdf = try await HTMLRenderer.renderPDF(html: """
+		<svg width="100" height="100" style="width:200px;height:100px">
+		<circle cx="50" cy="50" r="40" fill="red"/></svg>
+		""")
+		let circle = try redBounds(in: pdf)
+		#expect(abs(circle.width - 60) <= 1)
+		#expect(abs(circle.height - 60) <= 1)
+	}
+
+	@Test("Issue 295: the Markdown's inline SVG paints a 100 CSS pixel red square", arguments: [
+		(#"width="100" height="100" viewBox="0 0 100 100""#, "M0 0H100V100H0Z"),
+		(#"width="100" height="100""#, "M0 0H100V100H0Z"),
+		(#"viewBox="10 20 100 100""#, "M10 20H110V120H10Z"),
+		(#"width="100" viewBox="0 0 100 50" preserveAspectRatio="none" height="100""#, "M0 0H100V50H0Z")
+	])
+	func inlineMarkdownPixels(attributes: String, path: String) async throws {
+		let markdown = """
+		# Synthetic SVG check
+
+		Before the image.
+
+		<svg xmlns="http://www.w3.org/2000/svg" \(attributes)><path fill="#d00000" d="\(path)"/></svg>
+
+		After the image.
+		"""
+		var warnings: [String] = []
+		let pdf = try await HTMLRenderer.renderPDF(html: MarkdownToHTML.convert(markdown, options: [.passThroughRawHTML]),
+		                                          warningHandler: { warnings.append($0) })
+		#expect(warnings.isEmpty)
+		let square = try redBounds(in: pdf)
+		// PDF points are 3/4 of a CSS pixel. Fractional positioning and edge
+		// antialiasing can exclude one row. The interior must be solid red.
+		#expect(abs(square.width - 75) <= 1)
+		#expect(abs(square.height - 75) <= 1)
+		#expect(square.count == square.width * square.height)
+		#if canImport(PDFKit)
+		let page = try #require(PDFDocument(data: pdf)?.page(at: 0))
+		#expect(page.string?.contains("Before the image.") == true)
+		#expect(page.string?.contains("After the image.") == true)
+		#endif
+	}
+
+	private func redBounds(in data: Data) throws -> (width: Int, height: Int, count: Int) {
+		let provider = try #require(CGDataProvider(data: data as CFData))
+		let page = try #require(CGPDFDocument(provider)?.page(at: 1))
+		let bounds = page.getBoxRect(.mediaBox)
+		let width = Int(ceil(bounds.width)), height = Int(ceil(bounds.height))
+		let context = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+		                                    bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+		                                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+		context.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+		context.fill(bounds)
+		context.drawPDFPage(page)
+		let pixels = try #require(context.data).assumingMemoryBound(to: UInt8.self)
+		var minX = width, minY = height, maxX = -1, maxY = -1, count = 0
+		for y in 0 ..< height {
+			for x in 0 ..< width {
+				let offset = y * context.bytesPerRow + x * 4
+				if pixels[offset] > 150, pixels[offset + 1] < 30, pixels[offset + 2] < 30 {
+					minX = min(minX, x); maxX = max(maxX, x)
+					minY = min(minY, y); maxY = max(maxY, y)
+					count += 1
+				}
+			}
+		}
+		return (maxX - minX + 1, maxY - minY + 1, count)
+	}
+	#endif
 
 	@Test("An <img> SVG renders as a vector Form XObject, not a placeholder")
 	func rendersVector() async throws {

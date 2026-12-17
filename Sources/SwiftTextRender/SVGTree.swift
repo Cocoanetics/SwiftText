@@ -70,6 +70,7 @@ struct SVGTree {
 	var width: Double
 	var height: Double
 	var viewBox: (x: Double, y: Double, width: Double, height: Double)
+	var hasViewBox = false
 	var alignX = Align.mid
 	var alignY = Align.mid
 	var slice = false
@@ -520,15 +521,21 @@ extension SVGTree {
 	/// Parse SVG file bytes; `nil` if they are not a usable SVG document.
 	init?(data: Data) {
 		guard let root = SVGXML.parse(data), root.name == "svg" else { return nil }
+		self.init(root: root)
+	}
+
+	init?(root: SVGXMLElement, inheritedColor: SVGColor = .black) {
+		guard root.name == "svg" else { return nil }
 
 		var viewBox: (x: Double, y: Double, width: Double, height: Double)?
 		let box = SVGScanner.numbers(root.attributes["viewBox"] ?? "")
 		if box.count == 4, box[2] > 0, box[3] > 0 { viewBox = (box[0], box[1], box[2], box[3]) }
+		hasViewBox = viewBox != nil
 
 		var width = SVGValues.length(root.attributes["width"])
 		var height = SVGValues.length(root.attributes["height"])
-		if let width, width <= 0 { return nil }
-		if let height, height <= 0 { return nil }
+		if let width, width < 0 { return nil }
+		if let height, height < 0 { return nil }
 		if let viewBox {
 			if width == nil, let height { width = height * viewBox.width / viewBox.height }
 			if height == nil, let width { height = width * viewBox.height / viewBox.width }
@@ -536,6 +543,7 @@ extension SVGTree {
 			if height == nil { height = viewBox.height }
 		}
 		let finalWidth = width ?? 300, finalHeight = height ?? 150
+		guard finalWidth.isFinite, finalHeight.isFinite else { return nil }
 		self.width = finalWidth
 		self.height = finalHeight
 		self.viewBox = viewBox ?? (0, 0, finalWidth, finalHeight)
@@ -556,7 +564,7 @@ extension SVGTree {
 		children = []
 		var budget = 100_000
 		let rootProperties = Self.properties(of: root)
-		let rootStyle = Self.resolved(rootProperties, parent: Style())
+		let rootStyle = Self.resolved(rootProperties, parent: Style(color: inheritedColor))
 		let inner = Self.nodes(in: root, parent: rootStyle, budget: &budget, depth: 0)
 		let rootOpacity = Self.opacity(rootProperties)
 		children = rootOpacity < 1 && !inner.isEmpty ? [.group(.identity, rootOpacity, inner)] : inner
@@ -620,7 +628,7 @@ extension SVGTree {
 	}
 
 	/// The presentation attributes of an element, overridden by its `style`.
-	private static func properties(of element: SVGXMLElement) -> [String: String] {
+	static func properties(of element: SVGXMLElement) -> [String: String] {
 		var properties = element.attributes
 		for declaration in (element.attributes["style"] ?? "").split(separator: ";") {
 			guard let colon = declaration.firstIndex(of: ":") else { continue }

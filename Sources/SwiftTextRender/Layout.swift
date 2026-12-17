@@ -198,16 +198,22 @@ public final class LayoutEngine {
 			case .auto: return nil
 			}
 		}
-		let intrinsicWidth = max(1.0, Double(image.width))
-		let intrinsicHeight = max(1.0, Double(image.height))
+		let intrinsicWidth = max(0, Double(image.width))
+		let intrinsicHeight = max(0, Double(image.height))
+		let ratio: Double
+		if let tree = image.svgTree, tree.hasViewBox, intrinsicWidth == 0 || intrinsicHeight == 0 {
+			ratio = tree.viewBox.width / tree.viewBox.height
+		} else {
+			ratio = max(1, intrinsicWidth) / max(1, intrinsicHeight)
+		}
 		let cssWidth = resolve(style.width)
 		let cssHeight: Double? = { if case .px(let value) = style.height { return value }; return nil }()
 		var width: Double
 		var height: Double
 		switch (cssWidth, cssHeight) {
 		case let (specifiedWidth?, specifiedHeight?): width = specifiedWidth; height = specifiedHeight
-		case let (specifiedWidth?, nil): width = specifiedWidth; height = intrinsicHeight * (specifiedWidth / intrinsicWidth)
-		case let (nil, specifiedHeight?): height = specifiedHeight; width = intrinsicWidth * (specifiedHeight / intrinsicHeight)
+		case let (specifiedWidth?, nil): width = specifiedWidth; height = specifiedWidth / ratio
+		case let (nil, specifiedHeight?): height = specifiedHeight; width = specifiedHeight * ratio
 		case (nil, nil): width = intrinsicWidth; height = intrinsicHeight
 		}
 
@@ -216,6 +222,9 @@ public final class LayoutEngine {
 		if clamped != width {
 			if cssHeight == nil { height *= clamped / max(width, 1) }
 			width = clamped
+		}
+		if image.svgTree != nil || image.width == 0 || image.height == 0 {
+			if width <= 0 || height <= 0 { return (0, 0) }
 		}
 		return (max(0, width), max(0, height))
 	}
