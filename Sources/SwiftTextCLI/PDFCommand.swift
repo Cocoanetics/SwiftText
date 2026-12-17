@@ -426,14 +426,14 @@ func markdownToHTML(
 		"""
 	} ?? ""
 	// A part (`{.part}`) opens a page of its own, on the side `--chapter-start` asks
-	// for, and so does every heading of its level after it. Its title is centred,
+	// for, and so does every heading of its level after it, in a fenced div too. Its title is centred,
 	// its label ("Part I") in small capitals above it; the separator stays in the
 	// text layer for the contents, the outline and screen readers, but is not seen.
 	let partCSS = """
 	\((1...6).map { "h\($0).part" }.joined(separator: ", ")) {
 	    text-align: center; border: none; padding-top: 6cm; page-break-before: always; break-before: \(breakKeyword);
 	}
-	\((1...6).map { "h\($0).part ~ h\($0)" }.joined(separator: ", ")) { page-break-before: always; break-before: \(breakKeyword); }
+	\((1...6).map { "h\($0).part ~ h\($0), h\($0).part ~ * h\($0)" }.joined(separator: ", ")) { page-break-before: always; break-before: \(breakKeyword); }
 	\((1...6).map { "body > h\($0).part:first-child" }.joined(separator: ", ")) { page-break-before: auto; break-before: auto; }
 	.part-label { display: block; font-size: 0.6em; font-weight: normal; font-variant: small-caps; letter-spacing: 0.1em; margin-bottom: 0.5em; }
 	.part-separator { color: transparent; }
