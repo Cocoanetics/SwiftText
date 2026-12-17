@@ -35,16 +35,21 @@ public enum BookParts {
 		}
 	}
 
-	/// Splits a part title such as `Part I: Beginnings` into its label (`Part I`)
-	/// and the text after the `: `, so the label can stand above the title on the
-	/// part's page. The label is the text before the first `: ` and has at most
-	/// three words; `nil` when the title has no such label.
-	public static func label(of title: String) -> (label: String, rest: String)? {
-		guard let colon = title.range(of: ": ") else { return nil }
-		let label = title[..<colon.lowerBound].trimmingCharacters(in: .whitespaces)
-		guard !label.isEmpty, label.split(separator: " ").count <= 3,
-		      label.allSatisfy({ $0.isLetter || $0.isNumber || $0 == " " || $0 == "." }) else { return nil }
-		// Only leading space goes: the trailing space separates inline formatting that follows.
-		return (label, String(title[colon.upperBound...].drop { $0 == " " || $0 == "\t" }))
+	/// Splits a part title such as `Part I: Beginnings` into its label (`Part I`),
+	/// the separator as written (`: `, or ` : ` with French spacing) and the text
+	/// after it, so the label can stand above the title on the part's page. The
+	/// label is the text before the first colon that is followed by a space, and has
+	/// at most three words; `nil` when the title has no such label.
+	public static func label(of title: String) -> (label: String, separator: String, rest: String)? {
+		guard let colon = title.indices.first(where: { title[$0] == ":" && title[title.index(after: $0)...].first?.isWhitespace == true }),
+		      let labelEnd = title[..<colon].lastIndex(where: { !$0.isWhitespace }) else { return nil }
+		let labelStart = title.firstIndex { !$0.isWhitespace } ?? labelEnd
+		let label = title[labelStart...labelEnd]
+		guard label.split(whereSeparator: \.isWhitespace).count <= 3,
+		      label.allSatisfy({ $0.isLetter || $0.isNumber || $0.isWhitespace || $0 == "." }) else { return nil }
+		// The separator takes the space after the colon; a trailing space of the rest
+		// stays, as it separates inline formatting that follows.
+		let restStart = title[title.index(after: colon)...].firstIndex { !$0.isWhitespace } ?? title.endIndex
+		return (String(label), String(title[title.index(after: labelEnd)..<restStart]), String(title[restStart...]))
 	}
 }

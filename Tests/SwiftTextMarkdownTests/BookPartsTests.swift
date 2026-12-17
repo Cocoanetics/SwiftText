@@ -28,8 +28,11 @@ struct BookPartsTests {
 
 	@Test("a short label before the colon is the part's label")
 	func label() {
-		#expect(BookParts.label(of: "Part I: Beginnings")! == ("Part I", "Beginnings"))
-		#expect(BookParts.label(of: "Teil 2: Wo Sie stehen")! == ("Teil 2", "Wo Sie stehen"))
+		#expect(BookParts.label(of: "Part I: Beginnings")! == ("Part I", ": ", "Beginnings"))
+		#expect(BookParts.label(of: "Teil 2: Wo Sie stehen")! == ("Teil 2", ": ", "Wo Sie stehen"))
+		// French spacing, with a no-break space before the colon, is kept as written.
+		#expect(BookParts.label(of: "Partie I\u{00A0}: Les débuts")! == ("Partie I", "\u{00A0}: ", "Les débuts"))
+		#expect(BookParts.label(of: "Part 1:2 Ratio") == nil)
 		#expect(BookParts.label(of: "Beginnings") == nil)
 		#expect(BookParts.label(of: "A rather long part label: Title") == nil)
 	}
@@ -42,5 +45,6 @@ struct BookPartsTests {
 		#expect(SwiftMarkdownHTMLRenderer.convert("# Beginnings {.part}") == #"<h1 class="part">Beginnings</h1>"#)
 		// The space before inline formatting after the label is kept.
 		#expect(SwiftMarkdownHTMLRenderer.convert("# Part I: The *Beginning* {.part}").hasSuffix("</span></span>The <em>Beginning</em></h1>"))
+		#expect(SwiftMarkdownHTMLRenderer.convert("# Partie I : Les débuts {.part}").contains(#"Partie I<span class="part-separator"> : </span></span>Les débuts"#))
 	}
 }

@@ -112,8 +112,9 @@ the back matter (`.backmatter`, `.copyright`, `.dedication`,
 `.acknowledgements`). An `.unlisted` part groups nothing. The HTML/PDF `--toc`
 contents and the PDF outline nest the same way. A title such as
 `Part I: Beginnings` puts its label in `<span class="part-label">`, so the part
-page sets "Part I" in small capitals above "Beginnings"; the ": " stays in the
-text (drawn transparent) for screen readers and the contents. In PDF a part
+page sets "Part I" in small capitals above "Beginnings"; the separator, as
+written (`: `, or ` : ` with French spacing), stays in the text (drawn
+transparent) for screen readers and the contents. In PDF a part
 opens a page of its own, on the side `--chapter-start` asks for, with no running
 head, and every chapter of its level after it starts a new page too. Style it
 with `.part`, `.part-label` and `.part-separator` in `--css`.

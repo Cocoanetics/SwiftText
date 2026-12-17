@@ -204,7 +204,7 @@ private struct HTMLRenderer: MarkupVisitor {
 		let children = MarkdownAttributes.coalescingText(in: parsed.heading)
 		if BookParts.isPart(attributes.classes), let first = children.first as? Text, let split = BookParts.label(of: first.string),
 		   !split.rest.isEmpty || children.count > 1 {
-			output += "<span class=\"part-label\">\(escapeHTMLNotQuote(split.label))<span class=\"part-separator\">: </span></span>"
+			output += "<span class=\"part-label\">\(escapeHTMLNotQuote(split.label))<span class=\"part-separator\">\(escapeHTMLNotQuote(split.separator))</span></span>"
 			let rest: [Markup] = split.rest.isEmpty ? [] : [Text(split.rest)]
 			visitInlines(of: parsed.heading.withUncheckedChildren(rest + children.dropFirst()))
 		} else {
