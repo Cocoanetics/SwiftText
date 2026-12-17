@@ -17,6 +17,8 @@ package struct PDFChapterHeading: Decodable {
 	package let title: String
 	package let searchText: String
 	package let occurrence: Int
+	/// A part heading (`{.part}`): its page carries no running head.
+	package let isPart: Bool
 }
 
 package struct PDFPageFurniturePreparation: Decodable {
@@ -277,7 +279,7 @@ package class WebKitBrowser: NSObject, WKNavigationDelegate {
 			function locate(element) {
 				const title = normalize(element.textContent || '');
 				const searchText = title.slice(0, 40).trim();
-				return { title, searchText, occurrence: occurrencesBefore(element, searchText) };
+				return { title, searchText, occurrence: occurrencesBefore(element, searchText), isPart: element.classList.contains('part') };
 			}
 			const headings = \(header || collectChapters ? "true" : "false") ? Array.from(document.querySelectorAll('h\(headingLevel)')).map(heading => {
 				return locate(heading);

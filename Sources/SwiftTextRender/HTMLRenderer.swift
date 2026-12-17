@@ -10,6 +10,7 @@
 
 import Foundation
 import SwiftTextHTML
+import SwiftTextMarkdown
 import SwiftTextCSS
 import SwiftTextOpenType
 import SwiftTextPDFWriter
@@ -254,9 +255,10 @@ public enum HTMLRenderer {
 				for reference in footnotes.references where inRun(reference.y) {
 					runs[index].anchors[footnotes.notes[reference.note].id] = reference.y
 				}
-				var headings: [(level: Int, title: String, y: Double)] = []
+				var headings: [(level: Int, title: String, y: Double, classes: [String])] = [] // unlisted too: they end a part
 				collectHeadings(rootBox, into: &headings)
-				runs[index].headings = headings.filter { inRun($0.y) }
+				let levels = BookParts.nestedLevels(headings.map { ($0.level, $0.classes) })
+				runs[index].headings = zip(headings, levels).filter { !$0.0.classes.contains("unlisted") && inRun($0.0.y) }.map { ($1, $0.title, $0.y) }
 			}
 			return pageCount
 		}
@@ -493,8 +495,6 @@ public enum HTMLRenderer {
 
 	/// Apply the bare `@page { size; margin }` declarations to the render options.
 	/// Named and pseudo-class rules never set the document default.
-	/// Apply the bare `@page { size; margin }` declarations to the render options.
-	/// Named and pseudo-class rules never set the document default.
 	private static func applyAtPageRules(_ sheets: [String], to options: inout RenderOptions) {
 		for sheet in sheets {
 			for node in parseStylesheet(sheet, skipComments: true, skipWhitespace: true) {
@@ -618,12 +618,12 @@ public enum HTMLRenderer {
 		pdf.catalog["Outlines"] = outlineRoot.reference
 	}
 
-	private static func collectHeadings(_ box: Box, into headings: inout [(level: Int, title: String, y: Double)]) {
+	private static func collectHeadings(_ box: Box, into headings: inout [(level: Int, title: String, y: Double, classes: [String])]) {
 		guard let block = box as? BlockBox else { return }
-		if let tag = block.element?.localName, tag.count == 2, tag.hasPrefix("h"),
-		   let level = Int(tag.dropFirst()), (1 ... 6).contains(level), block.element?.attributeValue("class")?.split(whereSeparator: \.isWhitespace).contains("unlisted") != true {
+		if let tag = block.element?.localName, tag.count == 2, tag.hasPrefix("h"), let level = Int(tag.dropFirst()), (1 ... 6).contains(level) {
 			let title = headingTitle(block)
-			if !title.isEmpty { headings.append((level, title, block.y)) }
+			let classes = block.element?.attributeValue("class")?.split(whereSeparator: \.isWhitespace).map(String.init) ?? []
+			if !title.isEmpty { headings.append((level, title, block.y, classes)) }
 		}
 		if !block.establishesInlineContext {
 			for child in block.children { collectHeadings(child, into: &headings) }

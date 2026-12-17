@@ -46,6 +46,10 @@ output is the input's name with `.html`. HTML input isn't accepted; use `pdf`.
   `--mirrored-heads` gives classic left/right book furniture.
 - `--chapter-level h1` (default) decides which heading starts a chapter;
   `--chapter-start right` starts each chapter on a right-hand page.
+- `# Part I: Beginnings {.part}` marks a part: the chapters after it nest under
+  it in the EPUB nav/NCX, the `--toc` contents and the PDF outline, up to the
+  next part or a `{.backmatter}` chapter. In PDF it gets a page of its own (on
+  the `--chapter-start` side) with no running head, "Part I" set above its title.
 - `--number-from-chapter` leaves the title page, imprint and contents unnumbered
   and starts page 1 at the first chapter.
 - EPUB: `--cover cover.jpg` (at least 1400 px wide for Apple Books),

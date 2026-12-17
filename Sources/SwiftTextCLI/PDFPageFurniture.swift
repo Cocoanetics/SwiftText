@@ -13,10 +13,13 @@ enum PDFPageFurniture {
 		guard let source = PDFDocument(data: data) else { throw WebKitBrowserError.printFailed }
 		let locator = PDFTextLocator(document: source)
 		var chapters: [Int: String] = [:]
+		// A part's page is like a chapter opener, but never has a running head.
+		var partPages: Set<Int> = []
 		for heading in headings {
 			guard let found = locator.locate(heading.searchText, occurrence: heading.occurrence) else { continue }
 			// When several chapters start on one page, the last one is current.
 			chapters[found.pageIndex] = heading.title
+			if heading.isPart { partPages.insert(found.pageIndex) }
 		}
 		// The generated title section may span several pages, or follow a page the
 		// authored CSS inserted, so its range comes from where it actually lands.
@@ -65,7 +68,7 @@ enum PDFPageFurniture {
 				let alignment: NSTextAlignment = mirrored ? (isLeft ? .left : .right) : .center
 				draw(number, in: CGRect(x: bounds.minX + 24, y: bounds.minY + 24, width: bounds.width - 48, height: 14), alignment: alignment)
 			}
-			if let title, furnished, index >= firstChapter, !(mirrored && chapters[index] != nil) {
+			if let title, furnished, index >= firstChapter, !partPages.contains(index), !(mirrored && chapters[index] != nil) {
 				let width = (bounds.width - 72) / 2
 				if !mirrored || isLeft {
 					draw(title, in: CGRect(x: bounds.minX + 24, y: bounds.maxY - 36, width: width, height: 14), alignment: .left)

@@ -445,6 +445,8 @@ let packageTargets: [Target] = [
 		name: "SwiftTextRender",
 		dependencies: [
 			"SwiftTextHTML",
+			// The book-part nesting the PDF outline shares with the EPUB and --toc.
+			"SwiftTextMarkdown",
 			"SwiftTextCSS",
 			"SwiftTextOpenType",
 			"SwiftTextPDFWriter"

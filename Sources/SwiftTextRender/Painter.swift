@@ -537,6 +537,8 @@ public final class Painter {
 		let font = fragment.font ?? fonts.font(for: fragment.style)
 		let resource = builder.resourceName(for: font)
 		let color = fragment.style.color
+		// Fully transparent text is laid out but not seen.
+		guard color.alpha > 0 else { return }
 
 		let letterSpacing = fragment.style.letterSpacing
 		stream.beginText()

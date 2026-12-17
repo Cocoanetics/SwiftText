@@ -425,6 +425,19 @@ func markdownToHTML(
 		body > \(level.rawValue):first-child { page-break-before: auto; break-before: auto; }
 		"""
 	} ?? ""
+	// A part (`{.part}`) opens a page of its own, on the side `--chapter-start` asks
+	// for, and so does every heading of its level after it. Its title is centred,
+	// its label ("Part I") in small capitals above it; the separator stays in the
+	// text layer for the contents, the outline and screen readers, but is not seen.
+	let partCSS = """
+	\((1...6).map { "h\($0).part" }.joined(separator: ", ")) {
+	    text-align: center; border: none; padding-top: 6cm; page-break-before: always; break-before: \(breakKeyword);
+	}
+	\((1...6).map { "h\($0).part ~ h\($0)" }.joined(separator: ", ")) { page-break-before: always; break-before: \(breakKeyword); }
+	\((1...6).map { "body > h\($0).part:first-child" }.joined(separator: ", ")) { page-break-before: auto; break-before: auto; }
+	.part-label { display: block; font-size: 0.6em; font-weight: normal; font-variant: small-caps; letter-spacing: 0.1em; margin-bottom: 0.5em; }
+	.part-separator { color: transparent; }
+	"""
 	// A front-matter block ends with a forced break; when the body opens with a
 	// breaking heading, that heading breaks too and the two would leave a blank
 	// page between them. The heading keeps its break and the last front-matter
@@ -432,7 +445,8 @@ func markdownToHTML(
 	// cannot remove both.
 	var frontMatterBreakCSS = ""
 	let breaksBefore = { (text: String) in
-		breakLevel.map { text.hasPrefix("<\($0.rawValue)>") || text.hasPrefix("<\($0.rawValue) ") } ?? false
+		text.range(of: #"^<h[1-6]\s[^>]*class="([^"]*\s)?part[\s"]"#, options: .regularExpression) != nil
+			|| breakLevel.map { text.hasPrefix("<\($0.rawValue)>") || text.hasPrefix("<\($0.rawValue) ") } ?? false
 	}
 	var frontMatterHTML = ""
 	if let titlePage = frontMatter?.titlePage { frontMatterHTML += FrontMatterHTML.titlePage(titlePage) + "\n" }
@@ -618,6 +632,7 @@ func markdownToHTML(
 	.footnote-definition p { margin: 0.4em 0; }
 	\(footnotes == .page ? footnotePageCSS : "")
 	\(headingBreakCSS)
+	\(partCSS)
 	\(frontMatter == nil ? "" : FrontMatterHTML.css)
 	\(frontMatterBreakCSS)
 	\(extraCSS.map { "\n/* User stylesheet */\n" + $0 } ?? "")
