@@ -928,7 +928,7 @@ function paginate(pageHeight) {
     function splitTable(node, empty) {
         var head = node.tHead, rows = node.tBodies.length === 1 ? Array.from(node.tBodies[0].rows) : [];
         if (!head || node.tFoot || rows.length < 2) return false;
-        if (rows.some(function (row) { return Array.from(row.cells).some(function (cell) { return cell.rowSpan > 1; }); })) return false;
+        if (rows.some(function (row) { return Array.from(row.cells).some(function (cell) { return cell.rowSpan !== 1; }); })) return false;
         var least = empty ? 1 : (rows.length >= 4 ? 2 : 1);
         function part(from, to) {
             var table = node.cloneNode(false);

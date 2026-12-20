@@ -127,6 +127,23 @@ package enum PrintTableFitting {
 		return widths;
 	}
 
+	// The table width its columns do not get: with separate borders, the
+	// spacing around and between the cells and the table's own borders and
+	// padding. Measured from a row with a cell in every column where there is
+	// one; collapsed outer borders overhang instead and are left to the slack.
+	function tableDecorations(table, plainRow, columnCount, tableWidth, zoom) {
+		const style = getComputedStyle(table);
+		if (plainRow) {
+			const cells = Array.from(plainRow.cells).reduce((total, cell) => total + cell.getBoundingClientRect().width / zoom, 0);
+			return Math.max(0, tableWidth - cells);
+		}
+		if (style.borderCollapse === 'collapse') return 0;
+		const spacing = parseFloat(style.borderSpacing) || 0; // the horizontal value comes first
+		return spacing * (columnCount + 1)
+			+ (parseFloat(style.borderLeftWidth) || 0) + (parseFloat(style.borderRightWidth) || 0)
+			+ (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
+	}
+
 	function fitTable(table) {
 		const parent = table.parentElement;
 		if (!parent) return;
@@ -152,6 +169,7 @@ package enum PrintTableFitting {
 		const authoredColumns = Array.from(table.querySelectorAll('col')).length > 0;
 		if (!overflowing && (!plainRow || authoredColumns || columnCount < 2)) return;
 		const measured = plainRow ? measureColumns(table, rows, plainRow, columnCount, zoom) : null;
+		const decorations = tableDecorations(table, plainRow, columnCount, tableWidth, zoom);
 
 		let available;
 		let widths;
@@ -159,15 +177,16 @@ package enum PrintTableFitting {
 		if (!overflowing) {
 			if (!measured) return;
 			const sum = values => values.reduce((total, value) => total + value, 0);
-			if (sum(measured.maximum) <= tableWidth + 1 || sum(measured.minimum) >= tableWidth - 1) return;
+			const columnsWidth = tableWidth - decorations;
+			if (sum(measured.maximum) <= columnsWidth + 1 || sum(measured.minimum) >= columnsWidth - 1) return;
 			available = Math.min(tableWidth, contentWidth - 2);
-			widths = squeezeColumns(measured.maximum, measured.minimum, measured.cells, available);
+			widths = squeezeColumns(measured.maximum, measured.minimum, measured.cells, available - decorations);
 		} else if (measured) {
 			available = contentWidth - 2;
 			const minimum = measured.minimum;
 			widths = minimum.slice();
 			const columns = minimum.map((_, index) => index).sort((a, b) => minimum[a] - minimum[b]);
-			let remaining = available;
+			let remaining = available - decorations;
 			for (const [offset, column] of columns.entries()) {
 				const cap = remaining / (columns.length - offset);
 				if (minimum[column] >= cap) {
@@ -181,7 +200,7 @@ package enum PrintTableFitting {
 			}
 		} else {
 			available = contentWidth - 2;
-			widths = new Array(columnCount).fill(available / columnCount);
+			widths = new Array(columnCount).fill(Math.max(0, available - decorations) / columnCount);
 			for (let column = 0; column < columnCount; column++) capped.add(column);
 		}
 
