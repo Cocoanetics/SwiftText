@@ -693,318 +693,324 @@ private func footnotePageScript(printableWidth: Double, printableHeight: Double)
 	    root.style.width = Math.floor(printable[0] / printTracking()) + 'px';
 	    try { paginate(Math.floor(printable[1] * 0.99) - 2); } finally { root.style.width = width; }
 	}
-	// How much wider the body text sets in print than on screen. Print draws a
-	// 14.67px font at 11pt, and a font with size-specific tracking (the system
-	// font) sets wider at the smaller size; a column narrowed by that much breaks
-	// its lines where print will.
-	function printTracking() {
-	    var probe = document.createElement('span');
-	    probe.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap;';
-	    probe.textContent = (document.body.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 400);
-	    document.body.appendChild(probe);
-	    var screen = probe.getBoundingClientRect().width;
-	    probe.style.fontSize = parseFloat(getComputedStyle(probe).fontSize) * 0.75 + 'px';
-	    var print = probe.getBoundingClientRect().width / 0.75;
-	    probe.remove();
-	    return screen > 0 && print > screen ? print / screen : 1;
-	}
-	function paginate(pageHeight) {
-	    var notes = {};
-	    document.querySelectorAll('.footnote-definition').forEach(function (n) { notes[n.id] = n; n.remove(); });
-	    var blocks = Array.from(document.body.children).filter(function (e) { return e.tagName !== 'SCRIPT'; });
-	    // Read the break rules while the blocks are still attached to the document.
-	    var breaksBefore = blocks.map(function (b) {
-	        var style = getComputedStyle(b);
-	        return /^(page|always|left|right)$/.test(style.getPropertyValue('break-before'))
-	            || style.getPropertyValue('page-break-before') === 'always';
-	    });
-	    var breaksAfter = blocks.map(function (b) {
-	        var style = getComputedStyle(b);
-	        return /^(page|always|left|right)$/.test(style.getPropertyValue('break-after'))
-	            || style.getPropertyValue('page-break-after') === 'always';
-	    });
-	    var holder = document.createElement('div');
-	    blocks.forEach(function (b) { holder.appendChild(b); });
-	    var placed = {}, carry = [], stack = [];
-	    var body, area, parent, count = 0, last = null, lastNotes = [], lastPage = null;
-	    function fits() { return body.offsetHeight + area.offsetHeight <= pageHeight; }
-	    function notesFor(block) {
-	        var found = [];
-	        block.querySelectorAll('sup a[href^="#fn-"]').forEach(function (a) {
-	            var id = a.getAttribute('href').slice(1);
-	            if (notes[id] && !placed[id]) {
-	                placed[id] = true;
-	                found.push(notes[id]);
-	                // A note referenced only from another note goes on the same page.
-	                found = found.concat(notesFor(notes[id]));
-	            }
-	        });
-	        return found;
-	    }
-	    function addNotes(block) {
-	        var found = notesFor(block);
-	        found.forEach(function (n) { area.appendChild(n); });
-	        return found;
-	    }
-	    function unplace(found) { found.forEach(function (n) { n.remove(); placed[n.id] = false; }); }
-	    function commit(node, found) { last = node; lastNotes = found; count++; }
-	    // The part of a split block that starts a page: no top margin, no second marker.
-	    function continuation(el) {
-	        el.removeAttribute('id');
-	        el.classList.add('fn-cont');
-	        el.style.marginTop = '0';
-	        if (el.tagName === 'LI') el.style.listStyle = 'none';
-	        return el;
-	    }
-	    function newPage(keepWithNext) {
-	        var levels = body ? [body].concat(stack.map(function (s) { return s.shell; })) : [];
-	        var moving = null, level = -1;
-	        // A heading must not end a page: it moves on with the text that follows it.
-	        if (keepWithNext && last && count > 1 && /^H[1-6]$/.test(last.tagName)) {
-	            level = levels.indexOf(last.parentNode);
-	            if (level >= 0) { moving = last; unplace(lastNotes); moving.remove(); }
-	        }
-	        for (var i = levels.length - 1; i > 0; i--) if (!levels[i].firstChild) levels[i].remove();
-	        var page = document.createElement('div');
-	        page.className = 'fn-page';
-	        page.style.minHeight = pageHeight + 'px';
-	        page.innerHTML = '<div class="fn-body"></div><div class="fn-notes"></div>';
-	        // After the previous page. The document's script may be gone (a named-page run
-	        // prints without it), and "before the last element" would then put every page
-	        // before the first one.
-	        if (lastPage) document.body.insertBefore(page, lastPage.nextSibling);
-	        else document.body.insertBefore(page, document.body.lastElementChild);
-	        lastPage = page;
-	        body = page.querySelector('.fn-body'); area = page.querySelector('.fn-notes');
-	        carry.forEach(function (n) { area.appendChild(n); });
-	        carry = [];
-	        parent = body;
-	        levels = [body];
-	        stack.forEach(function (s) {
-	            s.shell = continuation(s.source.cloneNode(false));
-	            parent.appendChild(s.shell);
-	            parent = s.shell;
-	            levels.push(parent);
-	        });
-	        count = 0; last = null; lastNotes = [];
-	        if (moving) {
-	            levels[level].insertBefore(moving, levels[level + 1] || null);
-	            commit(moving, addNotes(moving));
-	        }
-	    }
-	    // The child blocks of a container, or null when it holds text or inline content.
-	    function blockChildren(node) {
-	        if (/^(H[1-6]|TABLE|PRE|FIGURE|IMG)$/.test(node.tagName)) return null;
-	        var kids = [];
-	        for (var c = node.firstChild; c; c = c.nextSibling) {
-	            if (c.nodeType === 3 && c.data.trim()) return null;
-	            if (c.nodeType !== 1) continue;
-	            if (!/^(block|list-item|flex|grid|flow-root)$/.test(getComputedStyle(c).display)) return null;
-	            kids.push(c);
-	        }
-	        return kids.length ? kids : null;
-	    }
-	    // Counts the line boxes of el; a raised reference mark does not start a new one.
-	    function lines(el) {
-	        var style = getComputedStyle(el), range = document.createRange();
-	        var lineHeight = parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.2;
-	        range.selectNodeContents(el);
-	        var bottoms = Array.from(range.getClientRects())
-	            .filter(function (r) { return r.width > 0 && r.height > 0; })
-	            .map(function (r) { return r.bottom; })
-	            .sort(function (a, b) { return a - b; });
-	        var count = 0, line = -Infinity;
-	        bottoms.forEach(function (b) { if (b - line > lineHeight / 2) { count++; line = b; } });
-	        return count;
-	    }
-	    function wordBreaks(el) {
-	        var points = [], walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), text, match;
-	        while ((text = walker.nextNode())) {
-	            var space = /\\s+/g;
-	            while ((match = space.exec(text.data))) points.push([text, match.index + match[0].length]);
-	        }
-	        return points;
-	    }
-	    // The part of el before (head) or after a word break, as a shallow copy of el.
-	    function cut(el, point, head) {
-	        var range = document.createRange();
-	        if (head) { range.setStart(el, 0); range.setEnd(point[0], point[1]); }
-	        else { range.setStart(point[0], point[1]); range.setEnd(el, el.childNodes.length); }
-	        var part = el.cloneNode(false);
-	        part.appendChild(range.cloneContents());
-	        if (head) part.style.marginBottom = '0';
-	        return part;
-	    }
-	    // Moves the notes that overflow the page to the next one; the first of them
-	    // is split at the last word break that still fits.
-	    function spill() {
-	        var moved = [];
-	        while (!fits() && area.lastChild) moved.unshift(area.removeChild(area.lastChild));
-	        if (!fits()) { moved.forEach(function (n) { area.appendChild(n); }); return; }
-	        if (!moved.length) return;
-	        lastNotes = [];
-	        var note = moved[0], points = wordBreaks(note), best = -1, low = 0, high = points.length - 1;
-	        while (low <= high) {
-	            var mid = (low + high) >> 1, head = cut(note, points[mid], true);
-	            area.appendChild(head);
-	            if (fits()) { best = mid; low = mid + 1; } else high = mid - 1;
-	            head.remove();
-	        }
-	        if (best >= 0) {
-	            area.appendChild(cut(note, points[best], true));
-	            moved[0] = continuation(cut(note, points[best], false));
-	        }
-	        carry = moved;
-	    }
-	    // Places the head of a block that does not fit (at least two lines, leaving at
-	    // least two) on this page and its tail on the next. On an empty page whose
-	    // first lines need more room for their notes than there is, those lines are
-	    // placed anyway and the notes split.
-	    function split(node, empty) {
-	        parent.appendChild(node);
-	        var total = lines(node), points = wordBreaks(node);
-	        node.remove();
-	        if (total < 4) return false;
-	        var cache = {};
-	        function probe(i) {
-	            if (cache[i]) return cache[i];
-	            var head = cut(node, points[i], true);
-	            parent.appendChild(head);
-	            var found = addNotes(head);
-	            cache[i] = { lines: lines(head), fits: fits(), bodyFits: body.offsetHeight <= pageHeight };
-	            unplace(found);
-	            head.remove();
-	            return cache[i];
-	        }
-	        var best = -1, low = 0, high = points.length - 1, mid, forced = false;
-	        while (low <= high) {
-	            mid = (low + high) >> 1;
-	            if (probe(mid).fits && probe(mid).lines <= total - 2) { best = mid; low = mid + 1; } else high = mid - 1;
-	        }
-	        if (best < 0 || probe(best).lines < 2) {
-	            if (!empty) return false;
-	            best = -1; low = 0; high = points.length - 1;
-	            while (low <= high) {
-	                mid = (low + high) >> 1;
-	                if (probe(mid).lines <= 2) { best = mid; low = mid + 1; } else high = mid - 1;
-	            }
-	            if (best < 0 || probe(best).lines < 2 || !probe(best).bodyFits) return false;
-	            forced = true;
-	        }
-	        var head = cut(node, points[best], true), tail = continuation(cut(node, points[best], false));
-	        parent.appendChild(head);
-	        commit(head, addNotes(head));
-	        if (forced) spill();
-	        newPage(true);
-	        place(tail);
-	        return true;
-	    }
-	    // Splits a table that does not fit between its rows: as many rows as fit
-	    // stay on this page and the rest continue on the next as a table of their
-	    // own under a copy of the header. Like a paragraph it keeps two rows on
-	    // either side when it has four or more; on an empty page a single row is
-	    // enough. Tables without one header and one body, or with row spans, are
-	    // not split.
-	    function splitTable(node, empty) {
-	        var head = node.tHead, rows = node.tBodies.length === 1 ? Array.from(node.tBodies[0].rows) : [];
-	        if (!head || node.tFoot || rows.length < 2) return false;
-	        if (rows.some(function (row) { return Array.from(row.cells).some(function (cell) { return cell.rowSpan > 1; }); })) return false;
-	        var least = empty ? 1 : (rows.length >= 4 ? 2 : 1);
-	        function part(from, to) {
-	            var table = node.cloneNode(false);
-	            // WebKit's own table pagination must not split the parts again.
-	            table.dataset.swiftTextPaginated = 'true';
-	            for (var c = node.firstElementChild; c; c = c.nextElementSibling) {
-	                if ((c.tagName === 'CAPTION' && from === 0) || c.tagName === 'COLGROUP') table.appendChild(c.cloneNode(true));
-	            }
-	            table.appendChild(head.cloneNode(true));
-	            var section = node.tBodies[0].cloneNode(false);
-	            rows.slice(from, to).forEach(function (row) { section.appendChild(row.cloneNode(true)); });
-	            table.appendChild(section);
-	            if (from > 0) continuation(table);
-	            if (to < rows.length) table.style.marginBottom = '0';
-	            return table;
-	        }
-	        function fitsWith(count) {
-	            var table = part(0, count);
-	            parent.appendChild(table);
-	            var found = addNotes(table), result = fits();
-	            unplace(found);
-	            table.remove();
-	            return result;
-	        }
-	        var best = -1, low = least, high = rows.length - least;
-	        while (low <= high) {
-	            var mid = (low + high) >> 1;
-	            if (fitsWith(mid)) { best = mid; low = mid + 1; } else high = mid - 1;
-	        }
-	        if (best < 0) return false;
-	        var first = part(0, best);
-	        parent.appendChild(first);
-	        commit(first, addNotes(first));
-	        newPage(true);
-	        place(part(best, rows.length));
-	        return true;
-	    }
-	    // Places one block with its notes, splitting it when it does not fit.
-	    function place(node) {
-	        parent.appendChild(node);
-	        var found = addNotes(node);
-	        if (fits()) { commit(node, found); return; }
-	        var empty = count === 0, style = getComputedStyle(node);
-	        // List items carry break-inside: avoid in the base sheet; with notes at the
-	        // foot that would leave the page short, so they split like paragraphs.
-	        var avoid = node.tagName !== 'LI'
-	            && /avoid/.test(style.getPropertyValue('break-inside') + style.getPropertyValue('page-break-inside'));
-	        var kids = blockChildren(node);
-	        var splittable = !kids && !/^(H[1-6]|TABLE|PRE|FIGURE|IMG|HR)$/.test(node.tagName) && !node.querySelector('table, pre');
-	        unplace(found);
-	        node.remove();
-	        if (avoid && !empty) { newPage(true); place(node); return; }
-	        if (kids) {
-	            var shell = node.cloneNode(false);
-	            if (node.tagName === 'OL') {
-	                // Number the items explicitly so a continued list counts on.
-	                var reversed = node.hasAttribute('reversed'), items = kids.filter(function (k) { return k.tagName === 'LI'; });
-	                var number = node.hasAttribute('start') ? parseInt(node.getAttribute('start'), 10) : (reversed ? items.length : 1);
-	                items.forEach(function (li) {
-	                    if (li.hasAttribute('value')) number = parseInt(li.getAttribute('value'), 10);
-	                    li.value = number;
-	                    number += reversed ? -1 : 1;
-	                });
-	            }
-	            parent.appendChild(shell);
-	            stack.push({ source: node, shell: shell });
-	            parent = shell;
-	            kids.forEach(place);
-	            stack.pop();
-	            parent = stack.length ? stack[stack.length - 1].shell : body;
-	            return;
-	        }
-	        if (node.tagName === 'TABLE' && splitTable(node, empty)) return;
-	        // Under a lone heading the first lines go on this page even when their notes
-	        // must be split: on a new page the heading would stand alone.
-	        if (splittable && split(node, empty || (count === 1 && /^H[1-6]$/.test(last.tagName)))) return;
-	        if (!empty) { newPage(true); place(node); return; }
-	        parent.appendChild(node);
-	        commit(node, addNotes(node));
-	        spill();
-	    }
-	    newPage(false);
-	    blocks.forEach(function (block, index) {
-	        block.style.breakBefore = 'auto';
-	        block.style.pageBreakBefore = 'auto';
-	        if (breaksBefore[index] && count) newPage(false);
-	        place(block);
-	        if (breaksAfter[index] && index < blocks.length - 1) newPage(false);
-	    });
-	    if (carry.length) newPage(false);
-	    // Drop the unused empty note areas so they draw no rule.
-	    document.querySelectorAll('.fn-notes:empty').forEach(function (n) { n.remove(); });
-	}
+	\(footnotePaginationScript)
 	</script>
 	"""
 }
+
+/// The page-filling part of `footnotePageScript`: measures print tracking and
+/// distributes the blocks over page boxes with their notes.
+private let footnotePaginationScript = """
+// How much wider the body text sets in print than on screen. Print draws a
+// 14.67px font at 11pt, and a font with size-specific tracking (the system
+// font) sets wider at the smaller size; a column narrowed by that much breaks
+// its lines where print will.
+function printTracking() {
+    var probe = document.createElement('span');
+    probe.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap;';
+    probe.textContent = (document.body.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 400);
+    document.body.appendChild(probe);
+    var screen = probe.getBoundingClientRect().width;
+    probe.style.fontSize = parseFloat(getComputedStyle(probe).fontSize) * 0.75 + 'px';
+    var print = probe.getBoundingClientRect().width / 0.75;
+    probe.remove();
+    return screen > 0 && print > screen ? print / screen : 1;
+}
+function paginate(pageHeight) {
+    var notes = {};
+    document.querySelectorAll('.footnote-definition').forEach(function (n) { notes[n.id] = n; n.remove(); });
+    var blocks = Array.from(document.body.children).filter(function (e) { return e.tagName !== 'SCRIPT'; });
+    // Read the break rules while the blocks are still attached to the document.
+    var breaksBefore = blocks.map(function (b) {
+        var style = getComputedStyle(b);
+        return /^(page|always|left|right)$/.test(style.getPropertyValue('break-before'))
+            || style.getPropertyValue('page-break-before') === 'always';
+    });
+    var breaksAfter = blocks.map(function (b) {
+        var style = getComputedStyle(b);
+        return /^(page|always|left|right)$/.test(style.getPropertyValue('break-after'))
+            || style.getPropertyValue('page-break-after') === 'always';
+    });
+    var holder = document.createElement('div');
+    blocks.forEach(function (b) { holder.appendChild(b); });
+    var placed = {}, carry = [], stack = [];
+    var body, area, parent, count = 0, last = null, lastNotes = [], lastPage = null;
+    function fits() { return body.offsetHeight + area.offsetHeight <= pageHeight; }
+    function notesFor(block) {
+        var found = [];
+        block.querySelectorAll('sup a[href^="#fn-"]').forEach(function (a) {
+            var id = a.getAttribute('href').slice(1);
+            if (notes[id] && !placed[id]) {
+                placed[id] = true;
+                found.push(notes[id]);
+                // A note referenced only from another note goes on the same page.
+                found = found.concat(notesFor(notes[id]));
+            }
+        });
+        return found;
+    }
+    function addNotes(block) {
+        var found = notesFor(block);
+        found.forEach(function (n) { area.appendChild(n); });
+        return found;
+    }
+    function unplace(found) { found.forEach(function (n) { n.remove(); placed[n.id] = false; }); }
+    function commit(node, found) { last = node; lastNotes = found; count++; }
+    // The part of a split block that starts a page: no top margin, no second marker.
+    function continuation(el) {
+        el.removeAttribute('id');
+        el.classList.add('fn-cont');
+        el.style.marginTop = '0';
+        if (el.tagName === 'LI') el.style.listStyle = 'none';
+        return el;
+    }
+    function newPage(keepWithNext) {
+        var levels = body ? [body].concat(stack.map(function (s) { return s.shell; })) : [];
+        var moving = null, level = -1;
+        // A heading must not end a page: it moves on with the text that follows it.
+        if (keepWithNext && last && count > 1 && /^H[1-6]$/.test(last.tagName)) {
+            level = levels.indexOf(last.parentNode);
+            if (level >= 0) { moving = last; unplace(lastNotes); moving.remove(); }
+        }
+        for (var i = levels.length - 1; i > 0; i--) if (!levels[i].firstChild) levels[i].remove();
+        var page = document.createElement('div');
+        page.className = 'fn-page';
+        page.style.minHeight = pageHeight + 'px';
+        page.innerHTML = '<div class="fn-body"></div><div class="fn-notes"></div>';
+        // After the previous page. The document's script may be gone (a named-page run
+        // prints without it), and "before the last element" would then put every page
+        // before the first one.
+        if (lastPage) document.body.insertBefore(page, lastPage.nextSibling);
+        else document.body.insertBefore(page, document.body.lastElementChild);
+        lastPage = page;
+        body = page.querySelector('.fn-body'); area = page.querySelector('.fn-notes');
+        carry.forEach(function (n) { area.appendChild(n); });
+        carry = [];
+        parent = body;
+        levels = [body];
+        stack.forEach(function (s) {
+            s.shell = continuation(s.source.cloneNode(false));
+            parent.appendChild(s.shell);
+            parent = s.shell;
+            levels.push(parent);
+        });
+        count = 0; last = null; lastNotes = [];
+        if (moving) {
+            levels[level].insertBefore(moving, levels[level + 1] || null);
+            commit(moving, addNotes(moving));
+        }
+    }
+    // The child blocks of a container, or null when it holds text or inline content.
+    function blockChildren(node) {
+        if (/^(H[1-6]|TABLE|PRE|FIGURE|IMG)$/.test(node.tagName)) return null;
+        var kids = [];
+        for (var c = node.firstChild; c; c = c.nextSibling) {
+            if (c.nodeType === 3 && c.data.trim()) return null;
+            if (c.nodeType !== 1) continue;
+            if (!/^(block|list-item|flex|grid|flow-root)$/.test(getComputedStyle(c).display)) return null;
+            kids.push(c);
+        }
+        return kids.length ? kids : null;
+    }
+    // Counts the line boxes of el; a raised reference mark does not start a new one.
+    function lines(el) {
+        var style = getComputedStyle(el), range = document.createRange();
+        var lineHeight = parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.2;
+        range.selectNodeContents(el);
+        var bottoms = Array.from(range.getClientRects())
+            .filter(function (r) { return r.width > 0 && r.height > 0; })
+            .map(function (r) { return r.bottom; })
+            .sort(function (a, b) { return a - b; });
+        var count = 0, line = -Infinity;
+        bottoms.forEach(function (b) { if (b - line > lineHeight / 2) { count++; line = b; } });
+        return count;
+    }
+    function wordBreaks(el) {
+        var points = [], walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), text, match;
+        while ((text = walker.nextNode())) {
+            var space = /\\s+/g;
+            while ((match = space.exec(text.data))) points.push([text, match.index + match[0].length]);
+        }
+        return points;
+    }
+    // The part of el before (head) or after a word break, as a shallow copy of el.
+    function cut(el, point, head) {
+        var range = document.createRange();
+        if (head) { range.setStart(el, 0); range.setEnd(point[0], point[1]); }
+        else { range.setStart(point[0], point[1]); range.setEnd(el, el.childNodes.length); }
+        var part = el.cloneNode(false);
+        part.appendChild(range.cloneContents());
+        if (head) part.style.marginBottom = '0';
+        return part;
+    }
+    // Moves the notes that overflow the page to the next one; the first of them
+    // is split at the last word break that still fits.
+    function spill() {
+        var moved = [];
+        while (!fits() && area.lastChild) moved.unshift(area.removeChild(area.lastChild));
+        if (!fits()) { moved.forEach(function (n) { area.appendChild(n); }); return; }
+        if (!moved.length) return;
+        lastNotes = [];
+        var note = moved[0], points = wordBreaks(note), best = -1, low = 0, high = points.length - 1;
+        while (low <= high) {
+            var mid = (low + high) >> 1, head = cut(note, points[mid], true);
+            area.appendChild(head);
+            if (fits()) { best = mid; low = mid + 1; } else high = mid - 1;
+            head.remove();
+        }
+        if (best >= 0) {
+            area.appendChild(cut(note, points[best], true));
+            moved[0] = continuation(cut(note, points[best], false));
+        }
+        carry = moved;
+    }
+    // Places the head of a block that does not fit (at least two lines, leaving at
+    // least two) on this page and its tail on the next. On an empty page whose
+    // first lines need more room for their notes than there is, those lines are
+    // placed anyway and the notes split.
+    function split(node, empty) {
+        parent.appendChild(node);
+        var total = lines(node), points = wordBreaks(node);
+        node.remove();
+        if (total < 4) return false;
+        var cache = {};
+        function probe(i) {
+            if (cache[i]) return cache[i];
+            var head = cut(node, points[i], true);
+            parent.appendChild(head);
+            var found = addNotes(head);
+            cache[i] = { lines: lines(head), fits: fits(), bodyFits: body.offsetHeight <= pageHeight };
+            unplace(found);
+            head.remove();
+            return cache[i];
+        }
+        var best = -1, low = 0, high = points.length - 1, mid, forced = false;
+        while (low <= high) {
+            mid = (low + high) >> 1;
+            if (probe(mid).fits && probe(mid).lines <= total - 2) { best = mid; low = mid + 1; } else high = mid - 1;
+        }
+        if (best < 0 || probe(best).lines < 2) {
+            if (!empty) return false;
+            best = -1; low = 0; high = points.length - 1;
+            while (low <= high) {
+                mid = (low + high) >> 1;
+                if (probe(mid).lines <= 2) { best = mid; low = mid + 1; } else high = mid - 1;
+            }
+            if (best < 0 || probe(best).lines < 2 || !probe(best).bodyFits) return false;
+            forced = true;
+        }
+        var head = cut(node, points[best], true), tail = continuation(cut(node, points[best], false));
+        parent.appendChild(head);
+        commit(head, addNotes(head));
+        if (forced) spill();
+        newPage(true);
+        place(tail);
+        return true;
+    }
+    // Splits a table that does not fit between its rows: as many rows as fit
+    // stay on this page and the rest continue on the next as a table of their
+    // own under a copy of the header. Like a paragraph it keeps two rows on
+    // either side when it has four or more; on an empty page a single row is
+    // enough. Tables without one header and one body, or with row spans, are
+    // not split.
+    function splitTable(node, empty) {
+        var head = node.tHead, rows = node.tBodies.length === 1 ? Array.from(node.tBodies[0].rows) : [];
+        if (!head || node.tFoot || rows.length < 2) return false;
+        if (rows.some(function (row) { return Array.from(row.cells).some(function (cell) { return cell.rowSpan > 1; }); })) return false;
+        var least = empty ? 1 : (rows.length >= 4 ? 2 : 1);
+        function part(from, to) {
+            var table = node.cloneNode(false);
+            // WebKit's own table pagination must not split the parts again.
+            table.dataset.swiftTextPaginated = 'true';
+            for (var c = node.firstElementChild; c; c = c.nextElementSibling) {
+                if ((c.tagName === 'CAPTION' && from === 0) || c.tagName === 'COLGROUP') table.appendChild(c.cloneNode(true));
+            }
+            table.appendChild(head.cloneNode(true));
+            var section = node.tBodies[0].cloneNode(false);
+            rows.slice(from, to).forEach(function (row) { section.appendChild(row.cloneNode(true)); });
+            table.appendChild(section);
+            if (from > 0) continuation(table);
+            if (to < rows.length) table.style.marginBottom = '0';
+            return table;
+        }
+        function fitsWith(count) {
+            var table = part(0, count);
+            parent.appendChild(table);
+            var found = addNotes(table), result = fits();
+            unplace(found);
+            table.remove();
+            return result;
+        }
+        var best = -1, low = least, high = rows.length - least;
+        while (low <= high) {
+            var mid = (low + high) >> 1;
+            if (fitsWith(mid)) { best = mid; low = mid + 1; } else high = mid - 1;
+        }
+        if (best < 0) return false;
+        var first = part(0, best);
+        parent.appendChild(first);
+        commit(first, addNotes(first));
+        newPage(true);
+        place(part(best, rows.length));
+        return true;
+    }
+    // Places one block with its notes, splitting it when it does not fit.
+    function place(node) {
+        parent.appendChild(node);
+        var found = addNotes(node);
+        if (fits()) { commit(node, found); return; }
+        var empty = count === 0, style = getComputedStyle(node);
+        // List items carry break-inside: avoid in the base sheet; with notes at the
+        // foot that would leave the page short, so they split like paragraphs.
+        var avoid = node.tagName !== 'LI'
+            && /avoid/.test(style.getPropertyValue('break-inside') + style.getPropertyValue('page-break-inside'));
+        var kids = blockChildren(node);
+        var splittable = !kids && !/^(H[1-6]|TABLE|PRE|FIGURE|IMG|HR)$/.test(node.tagName) && !node.querySelector('table, pre');
+        unplace(found);
+        node.remove();
+        if (avoid && !empty) { newPage(true); place(node); return; }
+        if (kids) {
+            var shell = node.cloneNode(false);
+            if (node.tagName === 'OL') {
+                // Number the items explicitly so a continued list counts on.
+                var reversed = node.hasAttribute('reversed'), items = kids.filter(function (k) { return k.tagName === 'LI'; });
+                var number = node.hasAttribute('start') ? parseInt(node.getAttribute('start'), 10) : (reversed ? items.length : 1);
+                items.forEach(function (li) {
+                    if (li.hasAttribute('value')) number = parseInt(li.getAttribute('value'), 10);
+                    li.value = number;
+                    number += reversed ? -1 : 1;
+                });
+            }
+            parent.appendChild(shell);
+            stack.push({ source: node, shell: shell });
+            parent = shell;
+            kids.forEach(place);
+            stack.pop();
+            parent = stack.length ? stack[stack.length - 1].shell : body;
+            return;
+        }
+        if (node.tagName === 'TABLE' && splitTable(node, empty)) return;
+        // Under a lone heading the first lines go on this page even when their notes
+        // must be split: on a new page the heading would stand alone.
+        if (splittable && split(node, empty || (count === 1 && /^H[1-6]$/.test(last.tagName)))) return;
+        if (!empty) { newPage(true); place(node); return; }
+        parent.appendChild(node);
+        commit(node, addNotes(node));
+        spill();
+    }
+    newPage(false);
+    blocks.forEach(function (block, index) {
+        block.style.breakBefore = 'auto';
+        block.style.pageBreakBefore = 'auto';
+        if (breaksBefore[index] && count) newPage(false);
+        place(block);
+        if (breaksAfter[index] && index < blocks.length - 1) newPage(false);
+    });
+    if (carry.length) newPage(false);
+    // Drop the unused empty note areas so they draw no rule.
+    document.querySelectorAll('.fn-notes:empty').forEach(function (n) { n.remove(); });
+}
+"""
 
 func escapeHTMLMetadata(_ value: String, attribute: Bool = false) -> String {
 	var escaped = value

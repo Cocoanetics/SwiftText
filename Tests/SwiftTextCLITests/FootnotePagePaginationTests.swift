@@ -88,7 +88,9 @@ struct FootnotePagePaginationTests {
 		for row in 1...8 {
 			let marker = String(format: "row-%02d", row)
 			let note = row == 7 ? "[^t]" : ""
-			lines.append("| \(marker) | Lehrveranstaltungen mit besonderem Praxisbezug, gehalten von externen Fachleuten, die Expertise aus ihrer praktischen Berufserfahrung einbringen\(note) | \(row * 7),00 |")
+			let text = "Lehrveranstaltungen mit besonderem Praxisbezug, gehalten von externen Fachleuten, "
+				+ "die Expertise aus ihrer praktischen Berufserfahrung einbringen"
+			lines.append("| \(marker) | \(text)\(note) | \(row * 7),00 |")
 		}
 		lines += ["", "Nach der Tabelle.", ""]
 		for index in 1...6 { lines += ["[^p\(index)]: Fußnote zum Absatz \(index).", ""] }

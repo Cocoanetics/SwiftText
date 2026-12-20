@@ -55,7 +55,7 @@ extension RenderPDFTests {
 			("LVG 1", "Lehrveranstaltungen aus einem wissenschaftlichen Fach, ausgenommen universitärer Sprachunterricht", "45,00", "100 %"),
 			("LVG 2", "Universitärer Sprachunterricht", "38,25", "85 %"),
 			("LVG 3", "Lehrveranstaltungen, in denen die Leitung überwiegend anleitend oder kontrollierend tätig ist", "24,25", "rund 54 %"),
-			("LVG 4", "Lehrveranstaltungen mit besonderem Praxisbezug, gehalten von externen Fachleuten, die Expertise aus ihrer praktischen Berufserfahrung einbringen", "18,25", "50 %"),
+			("LVG 4", "Lehrveranstaltungen mit besonderem Praxisbezug, gehalten von externen Fachleuten, die Expertise aus ihrer praktischen Berufserfahrung einbringen", "18,25", "50 %")
 		]
 		let body = rows.map { "<tr><td>\($0.0)</td><td>\($0.1)</td><td>\($0.2)</td><td>\($0.3)</td></tr>" }.joined()
 		let html = """
