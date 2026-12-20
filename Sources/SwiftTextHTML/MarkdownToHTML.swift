@@ -152,6 +152,8 @@ public enum MarkdownToHTML {
 	li.task-list-item { list-style: none; margin-left: -1.2em; }
 	li.task-list-item input[type="checkbox"] { margin-right: 0.4em; vertical-align: middle; }
 	sup a { text-decoration: none; }
+	/* A footnote marker is one unit: "[7]" never splits, even under a break-all rule. */
+	sup a[href^="#fn-"] { white-space: nowrap; }
 	.footnote-definition {
 	    margin: 0.8em 0;
 	    font-size: 0.95em;
