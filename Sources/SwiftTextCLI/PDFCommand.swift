@@ -404,7 +404,7 @@ func markdownToHTML(
 	if footnotes == .end { options.insert(.footnotesAtEnd) }
 	if footnoteLabels == .source { options.insert(.footnoteLabelsFromSource) }
 	let (markedMarkdown, contentsPlaceholder) = FrontMatterHTML.placeContentsMarker(in: markdown)
-	var body = MarkdownToHTML.convert(markedMarkdown, options: options)
+	var body = gluingFootnoteReferences(MarkdownToHTML.convert(markedMarkdown, options: options))
 	// The title page stands in for an opening H1 with the same title, and takes its anchor.
 	var frontMatter = frontMatter
 	if let titlePage = frontMatter?.titlePage {
@@ -625,6 +625,8 @@ func markdownToHTML(
 	/* A stylesheet that turns on hyphens: auto must not add hyphens to URLs or code. */
 	a, code, pre { -webkit-hyphens: manual; hyphens: manual; }
 	sup a { text-decoration: none; }
+	/* A footnote marker is one unit: "[7]" never splits, even under a break-all rule. */
+	sup a[href^="#fn-"] { white-space: nowrap; }
 	.footnote-definition {
 	    margin: 0.8em 0;
 	    font-size: 0.95em;
@@ -644,6 +646,16 @@ func markdownToHTML(
 	</body>
 	</html>
 	"""
+}
+
+/// Glues every footnote marker to the text before it with a WORD JOINER
+/// (U+2060). Line breaking allows a break between closing punctuation and an
+/// opening bracket ("passen." | "[7]"), which leaves the marker alone at the
+/// start of the next line; the joiner takes that opportunity away in both
+/// engines. Only the printed page gets it, so HTML and Markdown output keep
+/// their plain markers.
+func gluingFootnoteReferences(_ html: String) -> String {
+	html.replacingOccurrences(of: "<sup><a href=\"#fn-", with: "&#x2060;<sup><a href=\"#fn-")
 }
 
 /// Styles for `--footnotes page`: one box per printed page, the notes in a
