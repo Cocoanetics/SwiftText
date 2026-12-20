@@ -14,17 +14,130 @@ package enum PrintTableFitting {
 	// WebKit then scales the whole document down. Like the swift engine,
 	// keep the narrower columns at that width and cap only the widest ones
 	// to an equal share of what is left; words break only in those.
+	//
+	// A table that fits but has to wrap is squeezed the way the swift engine
+	// does it too (TableColumnWidths.fit): automatic layout shares the
+	// shortfall in proportion to each column's slack, so a long prose column
+	// keeps nearly all the width and a short column beside it drops to its
+	// longest word ("100 %" breaks after "100", a header stacks a word per
+	// line). Instead a cell that fits on one line in an equal share of the
+	// table keeps that line, a column whose content fits in an equal share
+	// of the width still free gets it in full, and only the rest share the
+	// squeeze in proportion to their slack.
 	// Bounding rects are in zoomed px; lengths and clientWidth are not.
 	function rectZoomFactor() { return parseFloat(getComputedStyle(document.documentElement).zoom) || 1; }
+
+	// A cell's border box with nothing in it wrapped, from the text and
+	// replaced content it holds while its column is at max-content.
+	function wholeCellWidth(cell, zoom) {
+		const range = document.createRange();
+		let left = Infinity, right = -Infinity;
+		function include(rects) {
+			for (const rect of Array.from(rects)) {
+				if (rect.width <= 0) continue;
+				left = Math.min(left, rect.left);
+				right = Math.max(right, rect.right);
+			}
+		}
+		const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+		for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+			if (node.nodeType === Node.TEXT_NODE) {
+				if (!node.data.trim()) continue;
+				range.selectNodeContents(node);
+				include(range.getClientRects());
+			} else if (/^(IMG|SVG|svg|CANVAS|VIDEO|INPUT|SELECT|TEXTAREA|BUTTON|IFRAME|OBJECT|EMBED|math)$/.test(node.tagName)) {
+				include(node.getClientRects());
+			}
+		}
+		const style = getComputedStyle(cell);
+		const borders = (parseFloat(style.borderLeftWidth) || 0) + (parseFloat(style.borderRightWidth) || 0);
+		const table = cell.closest('table');
+		const collapsed = table && getComputedStyle(table).borderCollapse === 'collapse';
+		const inset = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0)
+			+ (collapsed ? borders / 2 : borders);
+		// One pixel of slack for rounding, so a fitting line is not wrapped.
+		return (right > left ? (right - left) / zoom : 0) + inset + 1;
+	}
+
+	// The columns' min-content and max-content widths, measured from the cells
+	// of a row with one cell per column, and every single-column cell's width
+	// with nothing wrapped. Null when the table could not be measured.
+	function measureColumns(table, rows, plainRow, columnCount, zoom) {
+		const saved = table.getAttribute('style');
+		function layOut(width) {
+			table.style.setProperty('table-layout', 'auto', 'important');
+			table.style.setProperty('width', width, 'important');
+			table.style.setProperty('min-width', '0', 'important');
+			table.style.setProperty('max-width', 'none', 'important');
+			return Array.from(plainRow.cells).map(cell => cell.getBoundingClientRect().width / zoom);
+		}
+		try {
+			// Automatic layout never makes a column narrower than its min-content width.
+			const minimum = layOut('1px');
+			const maximum = layOut('max-content');
+			const cells = maximum.map(() => []);
+			for (const row of rows) {
+				let column = 0;
+				for (const cell of Array.from(row.cells)) {
+					if (cell.colSpan === 1 && column < columnCount) cells[column].push(wholeCellWidth(cell, zoom));
+					column += cell.colSpan;
+				}
+			}
+			// A column that comes out narrower than its content at max-content
+			// was given a width, which it keeps rather than growing to a cell.
+			for (let column = 0; column < columnCount; column++) {
+				if (cells[column].some(width => width > maximum[column] + 2)) cells[column] = [];
+			}
+			if (maximum.some(width => !(width > 0))) return null;
+			return { minimum, maximum, cells };
+		} finally {
+			if (saved === null) table.removeAttribute('style');
+			else table.setAttribute('style', saved);
+		}
+	}
+
+	// Mirrors TableColumnWidths.fit for a table whose max-content columns do
+	// not fit but whose min-content columns do.
+	function squeezeColumns(preferred, minimum, cells, available) {
+		const sum = values => values.reduce((total, value) => total + value, 0);
+		const share = available / preferred.length;
+		let floors = minimum.map((width, column) => {
+			const whole = Math.max(0, ...cells[column].filter(cellWidth => cellWidth <= share));
+			return Math.max(width, Math.min(whole, preferred[column]));
+		});
+		if (sum(floors) >= available) floors = minimum.slice();
+
+		const widths = floors.slice();
+		let open = preferred.map((_, column) => column);
+		let remaining = available;
+		for (const column of open.slice().sort((a, b) => preferred[a] - preferred[b])) {
+			const otherFloors = sum(open.filter(other => other !== column).map(other => floors[other]));
+			if (open.length < 2 || preferred[column] > remaining / open.length
+				|| remaining - preferred[column] < otherFloors) break;
+			widths[column] = preferred[column];
+			remaining -= preferred[column];
+			open = open.filter(other => other !== column);
+		}
+
+		const flexibility = open.map(column => Math.max(0, preferred[column] - floors[column]));
+		const flexible = sum(flexibility);
+		const scale = flexible > 0
+			? Math.min(1, Math.max(0, (remaining - sum(open.map(column => floors[column]))) / flexible)) : 0;
+		open.forEach((column, index) => { widths[column] = floors[column] + flexibility[index] * scale; });
+		return widths;
+	}
+
 	function fitTable(table) {
 		const parent = table.parentElement;
 		if (!parent) return;
 		const parentStyle = getComputedStyle(parent);
 		const contentWidth = parent.clientWidth - parseFloat(parentStyle.paddingLeft)
 			- parseFloat(parentStyle.paddingRight);
+		if (contentWidth <= 2) return;
+		const zoom = rectZoomFactor();
+		const tableWidth = table.getBoundingClientRect().width / zoom;
 		// Collapsed outer borders overhang by half their width, hence the slack.
-		if (contentWidth <= 2 || table.getBoundingClientRect().width / rectZoomFactor() <= contentWidth + 1) return;
-		const available = contentWidth - 2;
+		const overflowing = tableWidth > contentWidth + 1;
 
 		const rows = Array.from(table.rows);
 		const columnCount = rows.reduce((count, row) =>
@@ -35,10 +148,23 @@ package enum PrintTableFitting {
 		// columns that may break anywhere, which still keeps the page unscaled.
 		const plainRow = rows.find(row => row.cells.length === columnCount
 			&& Array.from(row.cells).every(cell => cell.colSpan === 1));
+		// Author column widths are left alone unless the table runs off the page.
+		const authoredColumns = Array.from(table.querySelectorAll('col')).length > 0;
+		if (!overflowing && (!plainRow || authoredColumns || columnCount < 2)) return;
+		const measured = plainRow ? measureColumns(table, rows, plainRow, columnCount, zoom) : null;
+
+		let available;
 		let widths;
 		const capped = new Set();
-		if (plainRow) {
-			const minimum = Array.from(plainRow.cells).map(cell => cell.getBoundingClientRect().width / rectZoomFactor());
+		if (!overflowing) {
+			if (!measured) return;
+			const sum = values => values.reduce((total, value) => total + value, 0);
+			if (sum(measured.maximum) <= tableWidth + 1 || sum(measured.minimum) >= tableWidth - 1) return;
+			available = Math.min(tableWidth, contentWidth - 2);
+			widths = squeezeColumns(measured.maximum, measured.minimum, measured.cells, available);
+		} else if (measured) {
+			available = contentWidth - 2;
+			const minimum = measured.minimum;
 			widths = minimum.slice();
 			const columns = minimum.map((_, index) => index).sort((a, b) => minimum[a] - minimum[b]);
 			let remaining = available;
@@ -54,6 +180,7 @@ package enum PrintTableFitting {
 				remaining -= minimum[column];
 			}
 		} else {
+			available = contentWidth - 2;
 			widths = new Array(columnCount).fill(available / columnCount);
 			for (let column = 0; column < columnCount; column++) capped.add(column);
 		}

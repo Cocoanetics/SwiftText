@@ -663,8 +663,9 @@ private let footnotePageCSS = """
 /// references it holds below its content. The body fills a page until what is
 /// left is the room its notes need: a block that does not fit is split into its
 /// child blocks (list items, quoted paragraphs) or at the last word break that
-/// still fits (keeping two lines on either side), so each part takes the notes
-/// of the references it holds. A heading that would end a page moves to the next
+/// still fits (keeping two lines on either side), and a table between its rows
+/// under a repeated header, so each part takes the notes of the references it
+/// holds. A heading that would end a page moves to the next
 /// one with the text that follows it, and notes too long for the page are split
 /// and continued at the foot of the next. A block that cannot be split and is
 /// taller than a page still flows over the page break with its notes after it.
@@ -898,6 +899,53 @@ private func footnotePageScript(printableWidth: Double, printableHeight: Double)
 	        place(tail);
 	        return true;
 	    }
+	    // Splits a table that does not fit between its rows: as many rows as fit
+	    // stay on this page and the rest continue on the next as a table of their
+	    // own under a copy of the header. Like a paragraph it keeps two rows on
+	    // either side when it has four or more; on an empty page a single row is
+	    // enough. Tables without one header and one body, or with row spans, are
+	    // not split.
+	    function splitTable(node, empty) {
+	        var head = node.tHead, rows = node.tBodies.length === 1 ? Array.from(node.tBodies[0].rows) : [];
+	        if (!head || node.tFoot || rows.length < 2) return false;
+	        if (rows.some(function (row) { return Array.from(row.cells).some(function (cell) { return cell.rowSpan > 1; }); })) return false;
+	        var least = empty ? 1 : (rows.length >= 4 ? 2 : 1);
+	        function part(from, to) {
+	            var table = node.cloneNode(false);
+	            // WebKit's own table pagination must not split the parts again.
+	            table.dataset.swiftTextPaginated = 'true';
+	            for (var c = node.firstElementChild; c; c = c.nextElementSibling) {
+	                if ((c.tagName === 'CAPTION' && from === 0) || c.tagName === 'COLGROUP') table.appendChild(c.cloneNode(true));
+	            }
+	            table.appendChild(head.cloneNode(true));
+	            var section = node.tBodies[0].cloneNode(false);
+	            rows.slice(from, to).forEach(function (row) { section.appendChild(row.cloneNode(true)); });
+	            table.appendChild(section);
+	            if (from > 0) continuation(table);
+	            if (to < rows.length) table.style.marginBottom = '0';
+	            return table;
+	        }
+	        function fitsWith(count) {
+	            var table = part(0, count);
+	            parent.appendChild(table);
+	            var found = addNotes(table), result = fits();
+	            unplace(found);
+	            table.remove();
+	            return result;
+	        }
+	        var best = -1, low = least, high = rows.length - least;
+	        while (low <= high) {
+	            var mid = (low + high) >> 1;
+	            if (fitsWith(mid)) { best = mid; low = mid + 1; } else high = mid - 1;
+	        }
+	        if (best < 0) return false;
+	        var first = part(0, best);
+	        parent.appendChild(first);
+	        commit(first, addNotes(first));
+	        newPage(true);
+	        place(part(best, rows.length));
+	        return true;
+	    }
 	    // Places one block with its notes, splitting it when it does not fit.
 	    function place(node) {
 	        parent.appendChild(node);
@@ -933,6 +981,7 @@ private func footnotePageScript(printableWidth: Double, printableHeight: Double)
 	            parent = stack.length ? stack[stack.length - 1].shell : body;
 	            return;
 	        }
+	        if (node.tagName === 'TABLE' && splitTable(node, empty)) return;
 	        // Under a lone heading the first lines go on this page even when their notes
 	        // must be split: on a new page the heading would stand alone.
 	        if (splittable && split(node, empty || (count === 1 && /^H[1-6]$/.test(last.tagName)))) return;

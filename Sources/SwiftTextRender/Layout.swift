@@ -628,6 +628,8 @@ public final class LayoutEngine {
 		var fixed: [Double?]
 		/// The percentage width a cell set, per column.
 		var percent: [Double?]
+		/// The max-content width of every single-column cell, per column.
+		var cells: [[Double]]
 
 		/// The width each column would like: what a cell set in pixels, or its
 		/// percentage of `tableWidth`, else its max-content width — and never less
@@ -652,7 +654,8 @@ public final class LayoutEngine {
 		var metrics = ColumnMetrics(minimum: [Double](repeating: 0, count: columnCount),
 		                            maximum: [Double](repeating: 0, count: columnCount),
 		                            fixed: [Double?](repeating: nil, count: columnCount),
-		                            percent: [Double?](repeating: nil, count: columnCount))
+		                            percent: [Double?](repeating: nil, count: columnCount),
+		                            cells: [[Double]](repeating: [], count: columnCount))
 
 		// Establish ordinary columns first. Colspan requirements are applied after
 		// that so they only add the width not already supplied by their columns.
@@ -660,7 +663,9 @@ public final class LayoutEngine {
 			let cell = placement.cell
 			let column = placement.column
 			metrics.minimum[column] = max(metrics.minimum[column], minContentWidth(of: cell))
-			metrics.maximum[column] = max(metrics.maximum[column], maxContentWidth(of: cell))
+			let cellMaximum = maxContentWidth(of: cell)
+			metrics.maximum[column] = max(metrics.maximum[column], cellMaximum)
+			metrics.cells[column].append(cellMaximum)
 			switch cell.style.width {
 			case .px(let width) where width > 0:
 				let border = cell.usedBorder
@@ -693,9 +698,9 @@ public final class LayoutEngine {
 	/// Approximate CSS automatic table layout with each cell's intrinsic widths.
 	/// A table wider than its columns would like gives the spare width to the
 	/// columns no cell set a width for. If the preferred widths do not fit,
-	/// distribute the reduction over each column's max-content slack. If the
-	/// minimum grid itself does not fit, keep narrower columns at min-content
-	/// and cap the widest columns instead.
+	/// squeeze the columns with long content and keep short cells on one line
+	/// (see `TableColumnWidths.fit`). If the minimum grid itself does not fit,
+	/// keep narrower columns at min-content and cap the widest columns instead.
 	private func tableColumnWidths(_ placements: [CellPlacement], columnCount: Int,
 	                               availableWidth: Double, spacing: Double) -> [Double] {
 		let columns = columnMetrics(placements, columnCount: columnCount, spacing: spacing)
@@ -703,7 +708,9 @@ public final class LayoutEngine {
 		if preferred.reduce(0, +) < availableWidth {
 			return TableColumnWidths.expand(preferred, growable: columns.isAuto, to: availableWidth)
 		}
-		return TableColumnWidths.fit(preferred: preferred, minimum: columns.minimum, to: availableWidth)
+		// A column given a width keeps it rather than growing to a whole cell.
+		let cells = columns.cells.indices.map { columns.isAuto[$0] ? columns.cells[$0] : [] }
+		return TableColumnWidths.fit(preferred: preferred, minimum: columns.minimum, cells: cells, to: availableWidth)
 	}
 
 	/// The narrowest and the preferred content width of a table's grid, cell

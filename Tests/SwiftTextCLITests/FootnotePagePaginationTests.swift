@@ -77,6 +77,41 @@ struct FootnotePagePaginationTests {
 		#expect(all.components(separatedBy: "Quellenverzeichnis Nr. 1.").count - 1 == 14)
 	}
 
+	/// A table that starts low on a page is split between its rows instead of
+	/// moving whole to the next page and leaving this one half empty.
+	@Test("a table that does not fit is split between its rows", .timeLimit(.minutes(1)))
+	func tableSplitsBetweenRows() async throws {
+		let paragraph = "Dies ist ein Absatz mit genügend Text, damit die Seite sich füllt und die Tabelle weit unten beginnt. "
+		var lines = ["# Tabelle", ""]
+		for index in 1...6 { lines += [String(repeating: paragraph, count: 2) + "[^p\(index)]", ""] }
+		lines += ["| | Beschreibung | Stunden |", "|---|---|---:|"]
+		for row in 1...8 {
+			let marker = String(format: "row-%02d", row)
+			let note = row == 7 ? "[^t]" : ""
+			lines.append("| \(marker) | Lehrveranstaltungen mit besonderem Praxisbezug, gehalten von externen Fachleuten, die Expertise aus ihrer praktischen Berufserfahrung einbringen\(note) | \(row * 7),00 |")
+		}
+		lines += ["", "Nach der Tabelle.", ""]
+		for index in 1...6 { lines += ["[^p\(index)]: Fußnote zum Absatz \(index).", ""] }
+		lines += ["[^t]: Fußnote in der Tabelle."]
+		let pages = try await pages(lines.joined(separator: "\n"))
+
+		#expect(pages[0].contains("row-01"), "the table moved whole to the next page")
+		let tablePages = pages.indices.filter { pages[$0].contains("row-") }
+		#expect(tablePages.count >= 2, "the fixture no longer straddles a page")
+		for index in tablePages {
+			#expect(pages[index].contains("Beschreibung"), "table page \(index + 1) has no repeated header")
+		}
+		for row in 1...8 {
+			let marker = String(format: "row-%02d", row)
+			#expect(pages.filter { $0.contains(marker) }.count == 1, "\(marker) is lost or repeated")
+		}
+		// A reference in a row has its note on that row's page.
+		let notePage = try #require(pages.firstIndex { $0.contains("row-07") })
+		#expect(pages[notePage].contains("Fußnote in der Tabelle."))
+		let last = try #require(tablePages.last)
+		#expect(pages[last].contains("Nach der Tabelle."), "the text after the table was not kept with its last rows")
+	}
+
 	@Test("a note longer than a page continues at the foot of the next", .timeLimit(.minutes(1)))
 	func noteLongerThanAPage() async throws {
 		let sentence = "Sehr lange Fußnote mit vielen Wörtern, die nicht auf eine Seite passt. "

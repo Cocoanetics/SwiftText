@@ -511,6 +511,38 @@ struct WebKitIntegrationTests {
 		}
 	}
 
+	/// A short column beside a long prose column is not squeezed to its longest
+	/// word: its values and, where there is room, its header stay on one line,
+	/// and the prose column wraps instead.
+	@Test("Short columns stay whole beside a prose column", .timeLimit(.minutes(2)))
+	func shortColumnsStayWholeBesideProse() async throws {
+		let markdown = """
+		| | Wofür | Arbeitsstunden je SSt | Anteil am Satz für LVG 1 |
+		|---|---|---:|---:|
+		| **LVG 1** | Lehrveranstaltungen aus einem wissenschaftlichen Fach, ausgenommen universitärer Sprachunterricht | 45,00 | 100 % |
+		| **LVG 2** | Universitärer Sprachunterricht | 38,25 | 85 % |
+		| **LVG 3** | Lehrveranstaltungen, in denen die Leitung überwiegend anleitend oder kontrollierend tätig ist | 24,25 | rund 54 % |
+		| **LVG 4** | Lehrveranstaltungen mit besonderem Praxisbezug, gehalten von externen Fachleuten, die Expertise aus ihrer praktischen Berufserfahrung einbringen | 18,25 | 50 % |
+		"""
+		let html = """
+		<!DOCTYPE html><html lang="de"><head><meta charset="utf-8">
+		<style>@page { size: A4 portrait; margin: 0; }
+		\(MarkdownToHTML.defaultStylesheet)
+		body { max-width: none; margin: 0; padding: 72px; }</style></head>
+		<body>\(MarkdownToHTML.convert(markdown))</body></html>
+		"""
+		let document = try await paginate(html)
+		func lineCount(_ text: String) throws -> Int {
+			let match = try #require(document.findString(text, withOptions: []).first, "\(text) not found")
+			return match.selectionsByLine().count
+		}
+
+		for text in ["LVG 1", "LVG 4", "100 %", "rund 54 %", "Arbeitsstunden je SSt"] {
+			#expect(try lineCount(text) == 1, "\(text) wrapped")
+		}
+		#expect(try lineCount("Anteil am Satz für LVG 1") <= 2, "the header stacks word by word")
+	}
+
 	/// #197: a title row spanning every column, and a table whose rows all span,
 	/// still fit the page instead of making WebKit shrink the whole document.
 	@Test("Spanning wide tables fit without shrinking the text", .timeLimit(.minutes(3)))
