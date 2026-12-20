@@ -930,12 +930,39 @@ function paginate(pageHeight) {
         if (!head || node.tFoot || rows.length < 2) return false;
         if (rows.some(function (row) { return Array.from(row.cells).some(function (cell) { return cell.rowSpan !== 1; }); })) return false;
         var least = empty ? 1 : (rows.length >= 4 ? 2 : 1);
+        // Each part would otherwise lay out only its own rows, so a column whose
+        // widest value is on the next page would change width at the break. The
+        // parts take the whole table's width and, unless it has column widths of
+        // its own (an author's, or fitTable's), the columns it has now.
+        parent.appendChild(node);
+        var zoom = rectZoomFactor(), width = node.style.width ? null : node.getBoundingClientRect().width / zoom;
+        var all = Array.from(head.rows).concat(rows);
+        var columnCount = Math.max.apply(null, all.map(function (row) {
+            return Array.from(row.cells).reduce(function (n, cell) { return n + cell.colSpan; }, 0);
+        }));
+        var plain = node.querySelector('col') ? null : all.find(function (row) { return row.cells.length === columnCount; });
+        var columns = plain ? Array.from(plain.cells).map(function (cell) { return cell.getBoundingClientRect().width / zoom; }) : null;
+        node.remove();
         function part(from, to) {
             var table = node.cloneNode(false);
             // WebKit's own table pagination must not split the parts again.
             table.dataset.swiftTextPaginated = 'true';
             for (var c = node.firstElementChild; c; c = c.nextElementSibling) {
                 if ((c.tagName === 'CAPTION' && from === 0) || c.tagName === 'COLGROUP') table.appendChild(c.cloneNode(true));
+            }
+            if (width !== null) {
+                table.style.width = width + 'px';
+                table.style.boxSizing = 'border-box';
+            }
+            if (columns) {
+                var group = document.createElement('colgroup');
+                columns.forEach(function (w) {
+                    var col = document.createElement('col');
+                    col.style.width = w + 'px';
+                    group.appendChild(col);
+                });
+                table.appendChild(group);
+                table.style.tableLayout = 'fixed';
             }
             table.appendChild(head.cloneNode(true));
             var section = node.tBodies[0].cloneNode(false);

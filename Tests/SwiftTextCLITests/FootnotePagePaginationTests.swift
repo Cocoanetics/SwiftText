@@ -32,14 +32,18 @@ struct FootnotePagePaginationTests {
 		return lines.joined(separator: "\n")
 	}
 
-	private func pages(_ markdown: String) async throws -> [String] {
+	private func document(_ markdown: String) async throws -> PDFDocument {
 		let html = markdownToHTML(markdown, paper: .a4, landscape: false, pageBreakBefore: .h1, footnotes: .page)
 		let browser = WebKitBrowser(htmlString: html)
 		browser.timeout = 30
 		browser.frameSize = a4
 		browser.preserveFrameHeight = true
 		let data = try await browser.exportPaginatedPDFData(paperSize: a4)
-		let document = try #require(PDFDocument(data: data))
+		return try #require(PDFDocument(data: data))
+	}
+
+	private func pages(_ markdown: String) async throws -> [String] {
+		let document = try await self.document(markdown)
 		// Line breaks become single spaces so phrases match across lines.
 		return (0..<document.pageCount).map { index in
 			(document.page(at: index)?.string ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ")
@@ -112,6 +116,28 @@ struct FootnotePagePaginationTests {
 		#expect(pages[notePage].contains("Fußnote in der Tabelle."))
 		let last = try #require(tablePages.last)
 		#expect(pages[last].contains("Nach der Tabelle."), "the text after the table was not kept with its last rows")
+	}
+
+	/// The parts of a split table keep the whole table's columns: a column whose
+	/// widest value is only on the next page does not change width at the break.
+	@Test("the parts of a split table keep its column widths", .timeLimit(.minutes(1)))
+	func splitTableKeepsColumnWidths() async throws {
+		var lines = ["# Tabelle", "", "Absatz vor der Tabelle.[^a]", "", "| Nr | Betrag | Notiz |", "|---|---:|---|"]
+		for row in 1...70 {
+			lines.append("| \(row) | \(row == 70 ? "1.234.567.890,00" : "1,00") | ok |")
+		}
+		lines += ["", "[^a]: Fußnote."]
+		let document = try await self.document(lines.joined(separator: "\n"))
+
+		var positions: [CGFloat] = []
+		for index in 0..<document.pageCount {
+			let page = try #require(document.page(at: index))
+			guard let match = document.findString("Notiz", withOptions: []).first(where: { $0.pages.first == page }) else { continue }
+			positions.append(match.bounds(for: page).minX)
+		}
+		#expect(positions.count >= 2, "the fixture no longer straddles a page")
+		let spread = (positions.max() ?? 0) - (positions.min() ?? 0)
+		#expect(spread < 1, "the header moved between the parts: \(positions)")
 	}
 
 	@Test("a note longer than a page continues at the foot of the next", .timeLimit(.minutes(1)))
