@@ -48,4 +48,34 @@ extension RenderPDFTests {
 		#expect(constrainedBreakWord.lines.count > 1)
 		#expect(constrainedBreakWord.lines.flatMap(\.fragments).map(\.text).joined() == "Dokumentnummer")
 	}
+
+	@Test("Short cells and headers stay whole beside a long prose column")
+	func shortCellsStayWholeBesideProse() async throws {
+		let rows = [
+			("LVG 1", "Lehrveranstaltungen aus einem wissenschaftlichen Fach, ausgenommen universitärer Sprachunterricht", "45,00", "100 %"),
+			("LVG 2", "Universitärer Sprachunterricht", "38,25", "85 %"),
+			("LVG 3", "Lehrveranstaltungen, in denen die Leitung überwiegend anleitend oder kontrollierend tätig ist", "24,25", "rund 54 %"),
+			("LVG 4", "Lehrveranstaltungen mit besonderem Praxisbezug, gehalten von externen Fachleuten, die Expertise aus ihrer praktischen Berufserfahrung einbringen", "18,25", "50 %")
+		]
+		let body = rows.map { "<tr><td>\($0.0)</td><td>\($0.1)</td><td>\($0.2)</td><td>\($0.3)</td></tr>" }.joined()
+		let html = """
+		<table><thead><tr><th></th><th>Wofür</th><th>Arbeitsstunden je SSt</th><th>Anteil am Satz für LVG 1</th></tr></thead>
+		<tbody>\(body)</tbody></table>
+		"""
+		// The proportions of the A4 brochure this came from.
+		let css = ["body { font-size: 14px; } table { max-width: 100%; border-collapse: collapse; } th, td { padding: 6px 10px; border: 1px solid; }"]
+		let root = try await layoutTree(html, css: css, contentWidth: 640)
+		let cells = collectBlocks(in: root) { ["td", "th"].contains($0.element?.localName ?? "") }
+		func cell(_ text: String) throws -> BlockBox {
+			try #require(cells.first { $0.lines.flatMap(\.fragments).map(\.text).joined(separator: " ")
+				.split(separator: " ").joined(separator: " ") == text }, "no cell \(text)")
+		}
+
+		for text in ["LVG 1", "100 %", "rund 54 %", "45,00", "Arbeitsstunden je SSt"] {
+			#expect(try cell(text).lines.count == 1, "\(text) wrapped: \(cells.map { ($0.width, $0.lines.count) })")
+		}
+		#expect(try cell("Anteil am Satz für LVG 1").lines.count <= 2, "the header stacks word by word")
+		let prose = try cell("Universitärer Sprachunterricht")
+		#expect(cells.allSatisfy { $0.width <= prose.width + 0.01 }, "the prose column is not the widest")
+	}
 }

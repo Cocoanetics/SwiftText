@@ -511,6 +511,71 @@ struct WebKitIntegrationTests {
 		}
 	}
 
+	/// A short column beside a long prose column is not squeezed to its longest
+	/// word: its values and, where there is room, its header stay on one line,
+	/// and the prose column wraps instead.
+	@Test("Short columns stay whole beside a prose column", .timeLimit(.minutes(2)))
+	func shortColumnsStayWholeBesideProse() async throws {
+		let markdown = """
+		| | Wofür | Arbeitsstunden je SSt | Anteil am Satz für LVG 1 |
+		|---|---|---:|---:|
+		| **LVG 1** | Lehrveranstaltungen aus einem wissenschaftlichen Fach, ausgenommen universitärer Sprachunterricht | 45,00 | 100 % |
+		| **LVG 2** | Universitärer Sprachunterricht | 38,25 | 85 % |
+		| **LVG 3** | Lehrveranstaltungen, in denen die Leitung überwiegend anleitend oder kontrollierend tätig ist | 24,25 | rund 54 % |
+		| **LVG 4** | Lehrveranstaltungen mit besonderem Praxisbezug, gehalten von externen Fachleuten, die Expertise aus ihrer praktischen Berufserfahrung einbringen | 18,25 | 50 % |
+		"""
+		let html = """
+		<!DOCTYPE html><html lang="de"><head><meta charset="utf-8">
+		<style>@page { size: A4 portrait; margin: 0; }
+		\(MarkdownToHTML.defaultStylesheet)
+		body { max-width: none; margin: 0; padding: 72px; }</style></head>
+		<body>\(MarkdownToHTML.convert(markdown))</body></html>
+		"""
+		let document = try await paginate(html)
+		func lineCount(_ text: String) throws -> Int {
+			let match = try #require(document.findString(text, withOptions: []).first, "\(text) not found")
+			return match.selectionsByLine().count
+		}
+
+		for text in ["LVG 1", "LVG 4", "100 %", "rund 54 %", "Arbeitsstunden je SSt"] {
+			#expect(try lineCount(text) == 1, "\(text) wrapped")
+		}
+		#expect(try lineCount("Anteil am Satz für LVG 1") <= 2, "the header stacks word by word")
+	}
+
+	/// A wrapping table with separate borders keeps room for its border spacing:
+	/// the fitted columns plus the gaps still fit, so the page is not scaled.
+	@Test("Fitted columns leave room for border spacing", .timeLimit(.minutes(2)))
+	func fittedColumnsLeaveRoomForBorderSpacing() async throws {
+		let prose = "Lehrveranstaltungen mit besonderem Praxisbezug, gehalten von externen Fachleuten, "
+			+ "die Expertise aus ihrer praktischen Berufserfahrung einbringen"
+		let markdown = """
+		| | Wofür | Arbeitsstunden je SSt | Anteil am Satz für LVG 1 |
+		|---|---|---:|---:|
+		| **LVG 1** | \(prose) | 45,00 | 100 % |
+		| **LVG 3** | \(prose) | 24,25 | rund 54 % |
+		"""
+		func html(_ body: String) -> String {
+			"""
+			<!DOCTYPE html><html lang="de"><head><meta charset="utf-8">
+			<style>@page { size: A4 portrait; margin: 0; }
+			\(MarkdownToHTML.defaultStylesheet)
+			body { max-width: none; margin: 0; padding: 72px; }
+			table { border-collapse: separate; border-spacing: 24px 0; border: 6px solid #000; padding: 0 10px; }</style></head>
+			<body><p>Absatz</p>\(body)</body></html>
+			"""
+		}
+		func wordWidth(_ document: PDFDocument) throws -> CGFloat {
+			let match = try #require(document.findString("Absatz", withOptions: []).first)
+			let page = try #require(match.pages.first)
+			return match.bounds(for: page).width
+		}
+
+		let reference = try wordWidth(try await paginate(html("")))
+		let width = try wordWidth(try await paginate(html(MarkdownToHTML.convert(markdown))))
+		#expect(abs(width - reference) / reference < 0.03, "body text was scaled: \(width) vs \(reference)")
+	}
+
 	/// #197: a title row spanning every column, and a table whose rows all span,
 	/// still fit the page instead of making WebKit shrink the whole document.
 	@Test("Spanning wide tables fit without shrinking the text", .timeLimit(.minutes(3)))
