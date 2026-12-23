@@ -540,7 +540,40 @@ private func removingSoftHyphens(from word: String, style: ComputedStyle) -> (wo
 	return (cleaned, breaks)
 }
 
-func collectInline(_ box: Box, into tokens: inout [InlineToken], href: String?, decorations: TextDecorationRuns) {
+	/// Append a word as one token, or — under `font-variant-caps` — as a run of
+	/// tokens that alternate between full-size letters and synthesised small
+	/// capitals: lowercase letters (and, for `all-small-caps`, capitals too)
+	/// uppercased at a reduced size. The tokens touch, so they stay one word group.
+	private func appendWords(_ word: String, style: ComputedStyle, href: String?, decorations: TextDecorationRuns,
+	                         to tokens: inout [InlineToken]) {
+		guard style.fontVariantCaps != .normal else {
+			tokens.append(.word(word, style, href: href, decorations: decorations))
+			return
+		}
+		var smallStyle = style
+		smallStyle.fontSize = style.fontSize * Self.smallCapsScale
+		var segment = ""
+		var segmentIsSmall = false
+		func flush() {
+			guard !segment.isEmpty else { return }
+			tokens.append(.word(segment, segmentIsSmall ? smallStyle : style, href: href, decorations: decorations))
+			segment = ""
+		}
+		for character in word {
+			let isSmall = character.isLowercase
+				|| (style.fontVariantCaps == .allSmallCaps && character.isUppercase)
+			if isSmall != segmentIsSmall { flush() }
+			segmentIsSmall = isSmall
+			segment += isSmall ? character.uppercased() : String(character)
+		}
+		flush()
+	}
+
+	/// The size of a synthesised small capital relative to the font size, as
+	/// WebKit draws one for a font without small-capital glyphs.
+	static let smallCapsScale = 0.7
+
+	func collectInline(_ box: Box, into tokens: inout [InlineToken], href: String?, decorations: TextDecorationRuns) {
 		if let text = box as? TextBox {
 			let style = text.style
 			if style.whiteSpace == .pre || style.whiteSpace == .preWrap {
@@ -557,7 +590,7 @@ func collectInline(_ box: Box, into tokens: inout [InlineToken], href: String?, 
 				var segmentIsSpace = false
 				func flush() {
 					guard !segment.isEmpty else { return }
-					tokens.append(.word(segment, style, href: href, decorations: decorations))
+					appendWords(segment, style: style, href: href, decorations: decorations, to: &tokens)
 					segment = ""
 				}
 				for character in text.text {
@@ -577,7 +610,7 @@ func collectInline(_ box: Box, into tokens: inout [InlineToken], href: String?, 
 			let content = style.whiteSpace.collapsesWhitespace ? collapseWhitespace(text.text) : text.text
 			var word = ""
 			func flushWord() {
-				if !word.isEmpty { tokens.append(.word(word, style, href: href, decorations: decorations)); word = "" }
+				if !word.isEmpty { appendWords(word, style: style, href: href, decorations: decorations, to: &tokens); word = "" }
 			}
 			for character in content {
 				if character == "\n" && !style.whiteSpace.collapsesWhitespace {

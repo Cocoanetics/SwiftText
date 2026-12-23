@@ -293,4 +293,20 @@ struct CascadeTests {
 		// `initial` resets color to black even though the parent is red.
 		#expect(childStyle.color == RGBA(0, 0, 0, 1))
 	}
+
+	@Test("font-variant sets the caps, inherits, and resets them without a caps value")
+	func fontVariantCaps() {
+		let resolver = StyleResolver(authorStyleSheets: [
+			".label { font-variant: small-caps } .all { font-variant-caps: all-small-caps } .reset { font-variant: tabular-nums }"
+		])
+		let label = Element("span", ["class": "label"])
+		let child = Element("em")
+		label.adding(child)
+		let labelStyle = style(label, resolver: resolver)
+		#expect(labelStyle.fontVariantCaps == .smallCaps)
+		#expect(resolver.style(for: child, inheriting: labelStyle, rootFontSize: 16).fontVariantCaps == .smallCaps)
+		#expect(style(Element("span", ["class": "all"]), resolver: resolver).fontVariantCaps == .allSmallCaps)
+		#expect(style(Element("span", ["class": "reset"]), resolver: resolver, parent: labelStyle).fontVariantCaps == .normal)
+		#expect(style(Element("span"), resolver: resolver).fontVariantCaps == .normal)
+	}
 }

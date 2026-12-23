@@ -115,6 +115,16 @@ public enum OverflowWrap: String, Equatable, Sendable {
 	case anywhere
 }
 
+/// How lowercase and uppercase letters are drawn (`font-variant-caps`, or the
+/// caps part of the `font-variant` shorthand).
+public enum FontVariantCaps: String, Equatable, Sendable {
+	case normal
+	/// Lowercase letters as small capitals; capitals stay as they are.
+	case smallCaps = "small-caps"
+	/// Every letter as a small capital.
+	case allSmallCaps = "all-small-caps"
+}
+
 /// Whether words may be hyphenated at a line break (`hyphens`).
 public enum Hyphens: String, Equatable, Sendable {
 	case none
@@ -219,6 +229,8 @@ public struct ComputedStyle: Equatable, Sendable {
 	public var fontSize: Double
 	public var fontStyle: FontStyle
 	public var fontWeight: Int
+	/// Whether letters are set as small capitals (`font-variant-caps`).
+	public var fontVariantCaps: FontVariantCaps = .normal
 	public var lineHeight: LineHeight
 	public var textAlign: TextAlign
 	public var whiteSpace: WhiteSpace
@@ -346,6 +358,7 @@ public struct ComputedStyle: Equatable, Sendable {
 		style.fontSize = parent.fontSize
 		style.fontStyle = parent.fontStyle
 		style.fontWeight = parent.fontWeight
+		style.fontVariantCaps = parent.fontVariantCaps
 		style.lineHeight = parent.lineHeight
 		style.textAlign = parent.textAlign
 		style.whiteSpace = parent.whiteSpace
