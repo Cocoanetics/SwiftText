@@ -347,6 +347,13 @@ struct PageBreakTests {
 		#expect(pageCount(try await pdf(body)) == 2)
 	}
 
+	@Test("A block that is kept whole may leave its margin at the end of the page")
+	func marginOfKeptBlock() async throws {
+		let kept = "<div style=\"break-inside: avoid\"><p style=\"height: 80px; margin-bottom: 60px\">Two</p></div>"
+		let body = "<p style=\"height: 300px\">One</p>\(kept)<p style=\"height: 350px\">Three</p>"
+		#expect(pageCount(try await pdf(body)) == 2)
+	}
+
 	@Test("A height that reaches past the page still does")
 	func trailingHeight() async throws {
 		#expect(pageCount(try await pdf("<p class=\"tall\">One</p><p>Two</p>")) == 2)

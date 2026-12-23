@@ -395,10 +395,11 @@ public enum HTMLRenderer {
 	private static func destination(forColumnY y: Double, slices: [PageSlice], pages: [PDFDictionary],
 	                                pageHeightPx: Double, margins: PageMargins) -> (pageIndex: Int, array: PDFArray) {
 		// Slices leave out the margins at page breaks. A box that starts in one —
-		// a wrapper around the block with the margin — is on the page after it.
+		// a wrapper around the block with the margin — is on the page after it,
+		// and one in the last margin at the foot of the last page.
 		let pageIndex = slices.firstIndex { y < $0.bottom - 0.5 } ?? slices.count - 1
 		let slice = slices[pageIndex]
-		let pageY = margins.top + (slice.repeatedHeader?.reservedHeight ?? 0) + max(0, y - slice.top)
+		let pageY = margins.top + (slice.repeatedHeader?.reservedHeight ?? 0) + min(max(y, slice.top), slice.bottom) - slice.top
 		let topPt = (pageHeightPx - pageY) * pxToPt
 		return (pageIndex, PDFArray([pages[pageIndex].reference, "/XYZ", margins.left * pxToPt, topPt, "null"]))
 	}
@@ -907,15 +908,6 @@ public enum HTMLRenderer {
 			return [PageSlice(top: from, bottom: columnHeight, repeatedHeader: nil)]
 		}
 
-		// `break-inside: avoid` can only be honoured for blocks that would fit on
-		// a page at all; a taller one has to be split regardless.
-		let atomic = points.atomic.filter { $0.bottom - $0.top <= contentHeight + epsilon }
-		let candidates = points.candidates.sorted()
-
-		func splitsAtomicBlock(_ y: Double) -> Bool {
-			atomic.contains { y > $0.top + epsilon && y < $0.bottom - epsilon }
-		}
-
 		// A margin next to a break goes with it (CSS Fragmentation 3, §5.2): the
 		// part that reaches past the page is cut off, and the page after an unforced
 		// break opens with the next box, not with the margin above that box. A
@@ -937,6 +929,18 @@ public enum HTMLRenderer {
 			      isClear(from: y, to: margin.bottom),
 			      !forced.contains(where: { $0 > y + epsilon && $0 <= margin.bottom + epsilon }) else { return y }
 			return margin.bottom
+		}
+
+		// `break-inside: avoid` can only be honoured for blocks that would fit on
+		// a page at all; a taller one has to be split regardless. The margin of its
+		// last child is part of a block's height here, but may go with the break.
+		let atomic = points.atomic
+			.map { (top: $0.top, bottom: max($0.top, contentEnd(above: $0.bottom))) }
+			.filter { $0.bottom - $0.top <= contentHeight + epsilon }
+		let candidates = points.candidates.sorted()
+
+		func splitsAtomicBlock(_ y: Double) -> Bool {
+			atomic.contains { y > $0.top + epsilon && y < $0.bottom - epsilon }
 		}
 
 		var slices: [PageSlice] = []
@@ -1000,7 +1004,8 @@ public enum HTMLRenderer {
 			// A mandatory break outranks everything, even when it leaves most of
 			// the page empty. The *earliest* one wins: we cannot page past it. It
 			// can only be refused when the notes of the lines above it do not fit.
-			let forcedBreak = forced.first { $0 > top + epsilon && contentEnd(above: $0) <= target + epsilon }
+			let nextForced = forced.first { $0 > top + epsilon }
+			let forcedBreak = nextForced.flatMap { contentEnd(above: $0) <= target + epsilon ? $0 : nil }
 			if let forcedBreak, let page = closing(at: forcedBreak) {
 				slices.append(page)
 				carry = []
