@@ -396,6 +396,22 @@ struct PageBreakTests {
 		#expect(abs(action.destination.point.y - (440 - 20) * 0.75) < 0.5)
 	}
 
+	/// The box ends on the first page, its text on the second, beside the margin
+	/// between the two paragraphs.
+	@Test("Text that hangs out of a box is on the next page, whatever margin it hangs into")
+	func overflowIntoMargin() async throws {
+		let lines = (10..<34).map { "Line\($0)" }
+		let data = try await pdf("""
+			<div style="height: 200px"><p style="line-height: 20px">\(lines.joined(separator: "<br>"))</p></div>
+			<p style="margin-top: 300px">Two</p>
+			""")
+		let document = try #require(PDFDocument(data: data))
+		#expect(document.pageCount == 2)
+		#expect(document.page(at: 0)?.string?.contains("Line29") == true)
+		let second = document.page(at: 1)?.string?.split(whereSeparator: \.isWhitespace).map(String.init)
+		#expect(second == ["Line30", "Line31", "Line32", "Line33", "Two"])
+	}
+
 	@Test("Margins in a table cell leave the lines of the other cells alone")
 	func marginBesideText() async throws {
 		let lines = (10..<50).map { "Line\($0)" }

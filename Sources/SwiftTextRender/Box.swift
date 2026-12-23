@@ -77,6 +77,9 @@ public final class BlockBox: Box {
 	var marginAbove = 0.0
 	/// The bottom margin left below it, when it is the last block in its parent.
 	var marginBelow = 0.0
+	/// How far the contents hang out below this block, as they do when they are
+	/// taller than the height it was given.
+	var overflowBelow = 0.0
 
 	init(style: ComputedStyle, isAnonymous: Bool = false) {
 		self.isAnonymous = isAnonymous

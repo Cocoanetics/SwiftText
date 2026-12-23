@@ -38,7 +38,25 @@ public final class LayoutEngine {
 		let marginTop = root.style.margin.top.resolved(percentageBasis: contentWidth) ?? 0
 		let marginBottom = root.style.margin.bottom.resolved(percentageBasis: contentWidth) ?? 0
 		let height = layoutBlock(root, containingWidth: contentWidth, marginX: originX, borderBoxTop: originY + marginTop)
+		measureOverflow(of: root)
 		return marginTop + height + marginBottom
+	}
+
+	/// Set `overflowBelow` for a laid-out block and everything in it. Returns the
+	/// bottom of the block with its contents.
+	@discardableResult
+	private func measureOverflow(of block: BlockBox) -> Double {
+		let bottom = block.y + block.height
+		var contentBottom = bottom
+		if block.establishesInlineContext {
+			for line in block.lines { contentBottom = max(contentBottom, line.y + line.height) }
+		} else {
+			for child in block.children {
+				if let child = child as? BlockBox { contentBottom = max(contentBottom, measureOverflow(of: child)) }
+			}
+		}
+		block.overflowBelow = contentBottom - bottom
+		return contentBottom
 	}
 
 	/// Lay out a block whose border box top is at `borderBoxTop`. The caller owns
