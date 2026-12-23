@@ -307,11 +307,21 @@ private func expand(_ declaration: Declaration) -> [(name: String, value: [Compo
 		// into one cascade slot so specificity and source order decide normally.
 		return [("overflow-wrap", value)]
 	case "background":
-		// Minimal: pull out a color if present.
-		if let color = significant(value).first(where: { parseColor($0) != nil }) {
+		// Minimal: only the color longhand is supported. Like every shorthand,
+		// `background` resets the longhands it omits, so `background: none`
+		// clears an earlier color (e.g. the UA's inline-code chip) to transparent.
+		if globalKeyword(value) != nil {
+			return [("background-color", value)]
+		}
+		let tokens = significant(value)
+		if let color = tokens.first(where: { parseColor($0) != nil }) {
 			return [("background-color", [color])]
 		}
-		return []
+		// Reset only when every token is a recognised non-color component. A
+		// color syntax `parseColor` lacks (`rgb(0 0 0 / 50%)`, `oklch()`, `var()`)
+		// drops the declaration instead, keeping an earlier fallback color.
+		guard !tokens.isEmpty, tokens.allSatisfy(isNonColorBackgroundToken) else { return [] }
+		return [("background-color", [keyword("transparent")])]
 	default:
 		return [(name, value)]
 	}
@@ -377,6 +387,37 @@ private func isBorderWidthToken(_ token: ComponentValue) -> Bool {
 		return true
 	case .ident(let name):
 		return ["thin", "medium", "thick"].contains(name.asciiLowercased)
+	default:
+		return false
+	}
+}
+
+private let backgroundKeywords: Set<String> = [
+	"none", "auto", "cover", "contain",
+	"repeat", "repeat-x", "repeat-y", "no-repeat", "space", "round",
+	"left", "right", "top", "bottom", "center",
+	"scroll", "fixed", "local",
+	"border-box", "padding-box", "content-box", "text"
+]
+
+private let backgroundImageFunctions: Set<String> = [
+	"url", "image", "image-set", "-webkit-image-set", "cross-fade", "element",
+	"linear-gradient", "radial-gradient", "conic-gradient",
+	"repeating-linear-gradient", "repeating-radial-gradient", "repeating-conic-gradient"
+]
+
+/// Whether `token` is a `background` shorthand component other than a color:
+/// an image, a position/size length, or a repeat/attachment/box keyword.
+private func isNonColorBackgroundToken(_ token: ComponentValue) -> Bool {
+	switch token.token {
+	case .ident(let name):
+		return backgroundKeywords.contains(name.asciiLowercased)
+	case .function(let name, _):
+		return backgroundImageFunctions.contains(name.asciiLowercased)
+	case .url, .number, .percentage, .dimension:
+		return true
+	case .literal(let literal):
+		return literal == "/" || literal == ","
 	default:
 		return false
 	}
