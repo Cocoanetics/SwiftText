@@ -38,7 +38,25 @@ public final class LayoutEngine {
 		let marginTop = root.style.margin.top.resolved(percentageBasis: contentWidth) ?? 0
 		let marginBottom = root.style.margin.bottom.resolved(percentageBasis: contentWidth) ?? 0
 		let height = layoutBlock(root, containingWidth: contentWidth, marginX: originX, borderBoxTop: originY + marginTop)
+		measureOverflow(of: root)
 		return marginTop + height + marginBottom
+	}
+
+	/// Set `overflowBelow` for a laid-out block and everything in it. Returns the
+	/// bottom of the block with its contents.
+	@discardableResult
+	private func measureOverflow(of block: BlockBox) -> Double {
+		let bottom = block.y + block.height
+		var contentBottom = bottom
+		if block.establishesInlineContext {
+			for line in block.lines { contentBottom = max(contentBottom, line.y + line.height) }
+		} else {
+			for child in block.children {
+				if let child = child as? BlockBox { contentBottom = max(contentBottom, measureOverflow(of: child)) }
+			}
+		}
+		block.overflowBelow = contentBottom - bottom
+		return contentBottom
 	}
 
 	/// Lay out a block whose border box top is at `borderBoxTop`. The caller owns
@@ -116,17 +134,20 @@ public final class LayoutEngine {
 			// Stack block children, collapsing adjacent sibling vertical margins.
 			var cursorY = contentTop
 			var previousMarginBottom = 0.0
-			var started = false
+			var previousBlock: BlockBox?
 			for child in box.children {
 				guard let childBlock = child as? BlockBox else { continue }
 				let childMarginTop = childBlock.style.margin.top.resolved(percentageBasis: contentWidth) ?? 0
 				let childMarginBottom = childBlock.style.margin.bottom.resolved(percentageBasis: contentWidth) ?? 0
-				cursorY += started ? max(previousMarginBottom, childMarginTop) : childMarginTop
+				childBlock.marginAbove = previousBlock == nil ? childMarginTop : max(previousMarginBottom, childMarginTop)
+				childBlock.marginBelow = 0
+				cursorY += childBlock.marginAbove
 				cursorY += layoutBlock(childBlock, containingWidth: contentWidth, marginX: contentX, borderBoxTop: cursorY,
 				                       containerAlign: style.textAlign)
 				previousMarginBottom = childMarginBottom
-				started = true
+				previousBlock = childBlock
 			}
+			previousBlock?.marginBelow = previousMarginBottom
 			contentHeight = (cursorY - contentTop) + previousMarginBottom
 		}
 

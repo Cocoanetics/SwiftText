@@ -170,10 +170,10 @@ public final class Painter {
 	/// Paint the box tree onto this page.
 	public func paint(_ box: Box) {
 		if let block = box as? BlockBox {
-			// Skip boxes (and their subtrees) that lie entirely off this page. In
-			// normal flow a child's extent is contained by its parent's, so pruning
-			// a non-intersecting block can't drop visible descendants.
-			guard blockIntersectsSlice(top: block.y, height: block.height) else { return }
+			// Skip boxes (and their subtrees) that lie entirely off this page, with
+			// what hangs out below them: a box with a height of its own can end on
+			// an earlier page than its contents.
+			guard blockIntersectsSlice(top: block.y, height: block.height + block.overflowBelow) else { return }
 			if block.image != nil, !boxOverlapsSlice(top: block.y, height: block.height) { return }
 			paintBackground(block)
 			paintBorders(block)

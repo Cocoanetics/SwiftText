@@ -106,6 +106,9 @@ metrics — no embedding needed.
   regardless. A forced break with nothing painted before or after it is dropped
   rather than emitting a blank page, which is how WeasyPrint behaves and is a
   deliberate difference from the WebKit engine (it emits the leading blank).
+  A margin next to a break goes with it: one that reaches past the page adds no
+  page of its own, and the page after an unforced break opens with its first
+  box, not with the margin above that box.
 - `@page { size; margin }`, plus CSS Paged Media margin boxes: `@top-left/
   -center/-right` and `@bottom-left/-center/-right` for running headers/
   footers, with `content` as a literal string or `counter(page)`/
