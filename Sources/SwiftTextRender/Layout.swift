@@ -116,17 +116,20 @@ public final class LayoutEngine {
 			// Stack block children, collapsing adjacent sibling vertical margins.
 			var cursorY = contentTop
 			var previousMarginBottom = 0.0
-			var started = false
+			var previousBlock: BlockBox?
 			for child in box.children {
 				guard let childBlock = child as? BlockBox else { continue }
 				let childMarginTop = childBlock.style.margin.top.resolved(percentageBasis: contentWidth) ?? 0
 				let childMarginBottom = childBlock.style.margin.bottom.resolved(percentageBasis: contentWidth) ?? 0
-				cursorY += started ? max(previousMarginBottom, childMarginTop) : childMarginTop
+				childBlock.marginAbove = previousBlock == nil ? childMarginTop : max(previousMarginBottom, childMarginTop)
+				childBlock.marginBelow = 0
+				cursorY += childBlock.marginAbove
 				cursorY += layoutBlock(childBlock, containingWidth: contentWidth, marginX: contentX, borderBoxTop: cursorY,
 				                       containerAlign: style.textAlign)
 				previousMarginBottom = childMarginBottom
-				started = true
+				previousBlock = childBlock
 			}
+			previousBlock?.marginBelow = previousMarginBottom
 			contentHeight = (cursorY - contentTop) + previousMarginBottom
 		}
 

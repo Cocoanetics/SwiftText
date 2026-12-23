@@ -394,12 +394,11 @@ public enum HTMLRenderer {
 	/// half-open, so a y on a page boundary belongs to the page that follows.
 	private static func destination(forColumnY y: Double, slices: [PageSlice], pages: [PDFDictionary],
 	                                pageHeightPx: Double, margins: PageMargins) -> (pageIndex: Int, array: PDFArray) {
-		var pageIndex = slices.count - 1
-		for (index, slice) in slices.enumerated() where y >= slice.top - 0.5 && y < slice.bottom - 0.5 {
-			pageIndex = index
-			break
-		}
-		let pageY = margins.top + (slices[pageIndex].repeatedHeader?.reservedHeight ?? 0) + (y - slices[pageIndex].top)
+		// Slices leave out the margins at page breaks. A box that starts in one —
+		// a wrapper around the block with the margin — is on the page after it.
+		let pageIndex = slices.firstIndex { y < $0.bottom - 0.5 } ?? slices.count - 1
+		let slice = slices[pageIndex]
+		let pageY = margins.top + (slice.repeatedHeader?.reservedHeight ?? 0) + max(0, y - slice.top)
 		let topPt = (pageHeightPx - pageY) * pxToPt
 		return (pageIndex, PDFArray([pages[pageIndex].reference, "/XYZ", margins.left * pxToPt, topPt, "null"]))
 	}
@@ -672,6 +671,10 @@ public enum HTMLRenderer {
 		/// Bottom of the last thing that actually paints. Used to recognise a
 		/// forced break with nothing below it.
 		var lastContentY: Double = -.infinity
+		/// The vertical margins between the blocks in normal flow, as ranges of the
+		/// column from top to bottom. Margins that touch — a last child's and its
+		/// parent's — are one range. See `restrict`.
+		var margins: [(top: Double, bottom: Double)] = []
 		/// Complete painted fragments that pagination must not clip. Repeated table
 		/// headers are used only when the next such fragment still fits below them.
 		var contentFragments: [(top: Double, bottom: Double)] = []
@@ -693,6 +696,15 @@ public enum HTMLRenderer {
 			discouraged = discouraged.filter(inside)
 			atomic = atomic.filter { inside($0.top) && inside($0.bottom) }
 			contentFragments = contentFragments.filter { inside($0.top) && inside($0.bottom) }
+			margins = margins.sorted { $0.top < $1.top }.reduce(into: []) { merged, margin in
+				let (top, bottom) = (max(margin.top, from), min(margin.bottom, to))
+				guard bottom > top else { return }
+				if let last = merged.last, top <= last.bottom + 0.01 {
+					merged[merged.count - 1].bottom = max(last.bottom, bottom)
+				} else {
+					merged.append((top, bottom))
+				}
+			}
 			firstContentY = contentFragments.map(\.top).min() ?? .infinity
 			lastContentY = contentFragments.map(\.bottom).max() ?? -.infinity
 		}
@@ -970,6 +982,29 @@ public enum HTMLRenderer {
 			atomic.contains { y > $0.top + epsilon && y < $0.bottom - epsilon }
 		}
 
+		// A margin next to a break goes with it (CSS Fragmentation 3, §5.2): the
+		// part that reaches past the page is cut off, and the page after an unforced
+		// break opens with the next box, not with the margin above that box. A
+		// margin that something paints into — the overflow of a box with a fixed
+		// height — stays.
+		func isClear(from top: Double, to bottom: Double) -> Bool {
+			!contentFragments.contains { $0.bottom > top + epsilon && $0.top < bottom - epsilon }
+		}
+		/// Where the content above `y` ends: at `y`, or above the margin there.
+		func contentEnd(above y: Double) -> Double {
+			guard let margin = points.margins.first(where: { $0.top < y - epsilon && $0.bottom >= y - epsilon }),
+			      isClear(from: margin.top, to: y) else { return y }
+			return margin.top
+		}
+		/// Where the content below an unforced break at `y` starts. A forced break
+		/// in the margin below it still has to end a page.
+		func contentStart(below y: Double) -> Double {
+			guard let margin = points.margins.first(where: { $0.top <= y + epsilon && $0.bottom > y + epsilon }),
+			      isClear(from: y, to: margin.bottom),
+			      !forced.contains(where: { $0 > y + epsilon && $0 <= margin.bottom + epsilon }) else { return y }
+			return margin.bottom
+		}
+
 		var slices: [PageSlice] = []
 		var top = from
 		// What spilled over from the page before: the rest of a note too long to finish there.
@@ -1018,19 +1053,29 @@ public enum HTMLRenderer {
 				return slice
 			}
 
+			/// The page that closes at `end`, a forced break or the end of the
+			/// column, when everything above the margin there fits.
+			func closing(at end: Double) -> PageSlice? {
+				let contentEnd = max(top, contentEnd(above: end))
+				guard fits(contentEnd) else { return nil }
+				let notes = entries(upTo: contentEnd)
+				let bottom = min(end, max(contentEnd, target - FootnoteSet.areaHeight(of: notes)))
+				return slice(to: bottom, entries: notes)
+			}
+
 			// A mandatory break outranks everything, even when it leaves most of
 			// the page empty. The *earliest* one wins: we cannot page past it. It
 			// can only be refused when the notes of the lines above it do not fit.
-			let forcedBreak = forced.first { $0 > top + epsilon && $0 <= target + epsilon }
-			if let forcedBreak, fits(forcedBreak) {
-				slices.append(slice(to: forcedBreak, entries: entries(upTo: forcedBreak)))
+			let forcedBreak = forced.first { $0 > top + epsilon && contentEnd(above: $0) <= target + epsilon }
+			if let forcedBreak, let page = closing(at: forcedBreak) {
+				slices.append(page)
 				carry = []
 				top = forcedBreak
 				continue
 			}
 
-			if forcedBreak == nil, target >= columnHeight, fits(columnHeight) {
-				slices.append(slice(to: columnHeight, entries: entries(upTo: columnHeight)))
+			if forcedBreak == nil, contentEnd(above: columnHeight) <= target, let page = closing(at: columnHeight) {
+				slices.append(page)
 				carry = []
 				break
 			}
@@ -1060,7 +1105,7 @@ public enum HTMLRenderer {
 				slices.append(slice(to: bottom, entries: placed))
 				carry = rest
 			}
-			top = bottom
+			top = contentStart(below: bottom)
 		}
 		// Notes still spilling after the last line get pages of their own.
 		while !carry.isEmpty {
@@ -1123,12 +1168,17 @@ public enum HTMLRenderer {
 
 	/// Walk the laid-out tree collecting break candidates and the fragmentation
 	/// preferences declared on each block.
-	private static func collectBreaks(_ box: Box, into points: inout BreakPoints) {
+	private static func collectBreaks(_ box: Box, inTable: Bool = false, into points: inout BreakPoints) {
 		guard let block = box as? BlockBox else { return }
 		let top = block.y
 		let bottom = block.y + block.height
 		points.candidates.insert(top)
 		points.candidates.insert(bottom)
+		// What is a margin in one cell stands beside the text of the next.
+		if !inTable {
+			points.margins.append((top - block.marginAbove, top))
+			points.margins.append((bottom, bottom + block.marginBelow))
+		}
 
 		switch block.style.breakBefore {
 		case .page, .left, .right: points.addForced(top, block.style.breakBefore)
@@ -1177,7 +1227,7 @@ public enum HTMLRenderer {
 					// discouraged too, not only the heading's own bottom edge.
 					discourageLeadingEdges(of: next, into: &points)
 				}
-				collectBreaks(child, into: &points)
+				collectBreaks(child, inTable: inTable || block.style.display == .table, into: &points)
 				keepWithNext = (child as? BlockBox)?.style.breakAfter == .avoid
 			}
 		}

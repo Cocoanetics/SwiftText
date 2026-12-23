@@ -72,6 +72,11 @@ public final class BlockBox: Box {
 	/// or the inline one it was split out of. Its text links there, and so
 	/// does its image. A nearer link inside it wins, as in inline layout.
 	public var linkHref: String?
+	/// The vertical margin layout left above this block, collapsed with the
+	/// bottom margin of the block before it.
+	var marginAbove = 0.0
+	/// The bottom margin left below it, when it is the last block in its parent.
+	var marginBelow = 0.0
 
 	init(style: ComputedStyle, isAnonymous: Bool = false) {
 		self.isAnonymous = isAnonymous

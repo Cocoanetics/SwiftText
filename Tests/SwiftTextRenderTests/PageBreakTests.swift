@@ -313,6 +313,100 @@ struct PageBreakTests {
 		#expect(pageCount(data) == 3)
 	}
 
+	// MARK: Margins next to a break
+
+	/// Pages with room for 400px, and a block that leaves 50px of that free.
+	private func pdf(_ body: String) async throws -> Data {
+		let style = """
+		<style>
+		body, h1, p { margin: 0; }
+		.tall { height: 350px; margin-bottom: 100px; }
+		.new { break-before: page; }
+		</style>
+		"""
+		return try await HTMLRenderer.renderPDF(html: style + body, options: RenderOptions(pageWidthPx: 400, pageHeightPx: 440, pageMarginPx: 20))
+	}
+
+	@Test("A margin that reaches past the page adds no page", arguments: [
+		"<p class=\"tall\">One</p>",
+		"<div><p class=\"tall\">One</p></div>",
+		"<div style=\"margin-bottom: 30px\"><div style=\"background: #eee\"><p class=\"tall\">One</p></div></div>",
+		"<table class=\"tall\"><tr><td style=\"height: 350px\">One</td></tr></table>"
+	])
+	func trailingMargin(_ body: String) async throws {
+		#expect(pageCount(try await pdf(body)) == 1)
+	}
+
+	@Test("Nor does one above a forced break", arguments: [
+		"<p class=\"tall\">One</p><h1 class=\"new\">Two</h1>",
+		"<div><p class=\"tall\">One</p></div><div class=\"new\"><h1>Two</h1></div>",
+		"<p class=\"tall\">One</p><div style=\"break-after: page\"></div><h1>Two</h1>",
+		"<p class=\"tall\">One</p><h1 style=\"page: other\">Two</h1>"
+	])
+	func marginAboveForcedBreak(_ body: String) async throws {
+		#expect(pageCount(try await pdf(body)) == 2)
+	}
+
+	@Test("A height that reaches past the page still does")
+	func trailingHeight() async throws {
+		#expect(pageCount(try await pdf("<p class=\"tall\">One</p><p>Two</p>")) == 2)
+		#expect(pageCount(try await pdf("<p class=\"tall\" style=\"padding-bottom: 60px\">One</p>")) == 2)
+	}
+
+	#if canImport(PDFKit)
+	/// How far the first text on each page is from the top of the paper, in points.
+	private func textTops(_ data: Data) throws -> [Double] {
+		let document = try #require(PDFDocument(data: data))
+		return (0..<document.pageCount).compactMap { document.page(at: $0) }.map { page in
+			Double(page.bounds(for: .mediaBox).height - page.characterBounds(at: 0).maxY)
+		}
+	}
+
+	@Test("The page after an unforced break opens with the next box, not with its margin", arguments: [
+		"<p class=\"tall\">One</p><p>Two</p>",
+		"<p class=\"tall\" style=\"margin: 0\">One</p><p style=\"margin-top: 90px\">Two</p>",
+		"<p class=\"tall\">One</p><div><div style=\"margin-top: 200px\"><p>Two</p></div></div>",
+		"<p class=\"tall\">One</p><p style=\"margin-top: 1000px\">Two</p>"
+	])
+	func marginBelowUnforcedBreak(_ body: String) async throws {
+		let tops = try textTops(try await pdf(body))
+		#expect(tops.count == 2)
+		#expect(abs(tops[0] - tops[1]) < 0.5)
+	}
+
+	@Test("Below a forced break, and inside a border or padding, a margin stays")
+	func marginsThatStay() async throws {
+		for body in [
+			"<p class=\"tall\">One</p><div style=\"break-after: page\"></div><p style=\"margin-top: 40px\">Two</p>",
+			"<p class=\"tall\">One</p><div style=\"padding-top: 10px\"><p style=\"margin-top: 30px\">Two</p></div>"
+		] {
+			let tops = try textTops(try await pdf(body))
+			#expect(tops.count == 2)
+			#expect(abs(tops[1] - tops[0] - 40 * 0.75) < 0.5)
+		}
+	}
+
+	@Test("A link to a wrapper leads to the top of the page its content opens")
+	func linkIntoDroppedMargin() async throws {
+		let data = try await pdf("<p><a href=\"#s\">Link</a></p><p class=\"tall\">One</p><section id=\"s\"><h1 style=\"margin-top: 90px\">Two</h1></section>")
+		let document = try #require(PDFDocument(data: data))
+		let action = try #require(document.page(at: 0)?.annotations.first?.action as? PDFActionGoTo)
+		#expect(document.pageCount == 2)
+		#expect(action.destination.page === document.page(at: 1))
+		#expect(abs(action.destination.point.y - (440 - 20) * 0.75) < 0.5)
+	}
+
+	@Test("Margins in a table cell leave the lines of the other cells alone")
+	func marginBesideText() async throws {
+		let lines = (10..<50).map { "Line\($0)" }
+		let data = try await pdf("""
+			<table><tr><td><p class="tall">One</p><p>Two</p></td><td>\(lines.joined(separator: "<br>"))</td></tr></table>
+			""")
+		let text = try #require(PDFDocument(data: data)?.string)
+		#expect(lines.filter { !text.contains($0) }.isEmpty)
+	}
+	#endif
+
 	@Test("Modern and legacy spellings cascade as one property, in source order")
 	func aliasesCascadeTogether() async throws {
 		// Both spellings target the same property, so the later declaration wins
