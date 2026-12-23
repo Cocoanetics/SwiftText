@@ -299,6 +299,15 @@ private func expand(_ declaration: Declaration) -> [(name: String, value: [Compo
 		// declaration overwrite a higher-priority one at random. This is a pure
 		// rename — `parseBreak` accepts the legacy `always` keyword too.
 		return [(String(name.dropFirst("page-".count)), value)]
+	case "font-variant":
+		// Of the shorthand only the caps part is used; like any shorthand it
+		// resets that longhand to `normal` when it names no caps value.
+		let caps = significant(value).first { token in
+			if case .ident(let ident) = token.token { return parseFontVariantCaps(ident) != nil }
+			return false
+		}
+		if let caps { return [("font-variant-caps", [caps])] }
+		return [("font-variant-caps", globalKeyword(value) != nil ? value : [keyword("normal")])]
 	case "-webkit-hyphens":
 		// Share the cascade slot of the unprefixed `hyphens`.
 		return [("hyphens", value)]
@@ -461,6 +470,9 @@ private func applyLonghand(_ name: String, _ value: [ComponentValue], to style: 
 		}
 	case "font-weight":
 		if let weight = parseFontWeight(value, parent: parent) { style.fontWeight = weight }
+	case "font-variant-caps":
+		if let token = significant(value).first, case .ident(let ident) = token.token,
+		   let caps = parseFontVariantCaps(ident) { style.fontVariantCaps = caps }
 	case "border-radius":
 		if let radius = parseLength(value, fontSize: fontSize, rootFontSize: rootFontSize), radius != .auto {
 			style.borderRadius = radius
@@ -605,7 +617,7 @@ private func globalKeyword(_ value: [ComponentValue]) -> String? {
 }
 
 private let inheritedProperties: Set<String> = [
-	"color", "font-family", "font-size", "font-style", "font-weight",
+	"color", "font-family", "font-size", "font-style", "font-weight", "font-variant-caps",
 	"line-height", "text-align", "white-space", "overflow-wrap", "word-break", "hyphens",
 	"text-decoration", "text-decoration-line",
 	"letter-spacing", "word-spacing",
@@ -634,6 +646,18 @@ private func parseBreak(_ value: [ComponentValue], inside: Bool) -> Break? {
 	// the parity is wrong.
 	case "left", "verso": return inside ? nil : .left
 	case "right", "recto": return inside ? nil : .right
+	default: return nil
+	}
+}
+
+/// Map a `font-variant-caps` keyword to the caps drawn. Petite capitals fall
+/// back to small capitals, as CSS allows when a font has none; `unicase` and
+/// `titling-caps` draw as `normal`.
+private func parseFontVariantCaps(_ ident: String) -> FontVariantCaps? {
+	switch ident.asciiLowercased {
+	case "normal", "unicase", "titling-caps": return .normal
+	case "small-caps", "petite-caps": return .smallCaps
+	case "all-small-caps", "all-petite-caps": return .allSmallCaps
 	default: return nil
 	}
 }
@@ -667,6 +691,7 @@ private func copyLonghand(_ name: String, from source: ComputedStyle, into style
 	case "font-size": style.fontSize = source.fontSize
 	case "font-style": style.fontStyle = source.fontStyle
 	case "font-weight": style.fontWeight = source.fontWeight
+	case "font-variant-caps": style.fontVariantCaps = source.fontVariantCaps
 	case "line-height": style.lineHeight = source.lineHeight
 	case "text-align": style.textAlign = source.textAlign
 	case "white-space": style.whiteSpace = source.whiteSpace

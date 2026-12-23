@@ -623,7 +623,48 @@ private func removingSoftHyphens(from word: String, style: ComputedStyle) -> (wo
 	return (cleaned, breaks)
 }
 
-func collectInline(_ box: Box, into tokens: inout [InlineToken], href: String?, decorations: TextDecorationRuns) {
+	/// Append a word as one token, or — under `font-variant-caps` — as one token
+	/// per ``smallCapsRuns(of:style:)`` run. The tokens touch, so they stay one
+	/// word group.
+	private func appendWords(_ word: String, style: ComputedStyle, href: String?, decorations: TextDecorationRuns,
+	                         to tokens: inout [InlineToken]) {
+		for run in Self.smallCapsRuns(of: word, style: style) {
+			tokens.append(.word(run.text, run.style, href: href, decorations: decorations))
+		}
+	}
+
+	/// Split `text` into the runs `font-variant-caps` draws it in: full-size
+	/// letters alternating with synthesised small capitals — lowercase letters
+	/// (and, for `all-small-caps`, capitals too) uppercased at a reduced size.
+	/// Without small caps the text is one run in `style`.
+	static func smallCapsRuns(of text: String, style: ComputedStyle) -> [(text: String, style: ComputedStyle)] {
+		guard style.fontVariantCaps != .normal else { return text.isEmpty ? [] : [(text, style)] }
+		var smallStyle = style
+		smallStyle.fontSize = style.fontSize * smallCapsScale
+		var runs: [(text: String, style: ComputedStyle)] = []
+		var segment = ""
+		var segmentIsSmall = false
+		func flush() {
+			guard !segment.isEmpty else { return }
+			runs.append((segment, segmentIsSmall ? smallStyle : style))
+			segment = ""
+		}
+		for character in text {
+			let isSmall = character.isLowercase
+				|| (style.fontVariantCaps == .allSmallCaps && character.isUppercase)
+			if isSmall != segmentIsSmall { flush() }
+			segmentIsSmall = isSmall
+			segment += isSmall ? character.uppercased() : String(character)
+		}
+		flush()
+		return runs
+	}
+
+	/// The size of a synthesised small capital relative to the font size, as
+	/// WebKit draws one for a font without small-capital glyphs.
+	static let smallCapsScale = 0.7
+
+	func collectInline(_ box: Box, into tokens: inout [InlineToken], href: String?, decorations: TextDecorationRuns) {
 		if let text = box as? TextBox {
 			let style = text.style
 			if style.whiteSpace == .pre || style.whiteSpace == .preWrap {
@@ -640,7 +681,7 @@ func collectInline(_ box: Box, into tokens: inout [InlineToken], href: String?, 
 				var segmentIsSpace = false
 				func flush() {
 					guard !segment.isEmpty else { return }
-					tokens.append(.word(segment, style, href: href, decorations: decorations))
+					appendWords(segment, style: style, href: href, decorations: decorations, to: &tokens)
 					segment = ""
 				}
 				for character in text.text {
@@ -660,7 +701,7 @@ func collectInline(_ box: Box, into tokens: inout [InlineToken], href: String?, 
 			let content = style.whiteSpace.collapsesWhitespace ? collapseWhitespace(text.text) : text.text
 			var word = ""
 			func flushWord() {
-				if !word.isEmpty { tokens.append(.word(word, style, href: href, decorations: decorations)); word = "" }
+				if !word.isEmpty { appendWords(word, style: style, href: href, decorations: decorations, to: &tokens); word = "" }
 			}
 			for character in content {
 				if character == "\n" && !style.whiteSpace.collapsesWhitespace {
