@@ -540,26 +540,33 @@ private func removingSoftHyphens(from word: String, style: ComputedStyle) -> (wo
 	return (cleaned, breaks)
 }
 
-	/// Append a word as one token, or — under `font-variant-caps` — as a run of
-	/// tokens that alternate between full-size letters and synthesised small
-	/// capitals: lowercase letters (and, for `all-small-caps`, capitals too)
-	/// uppercased at a reduced size. The tokens touch, so they stay one word group.
+	/// Append a word as one token, or — under `font-variant-caps` — as one token
+	/// per ``smallCapsRuns(of:style:)`` run. The tokens touch, so they stay one
+	/// word group.
 	private func appendWords(_ word: String, style: ComputedStyle, href: String?, decorations: TextDecorationRuns,
 	                         to tokens: inout [InlineToken]) {
-		guard style.fontVariantCaps != .normal else {
-			tokens.append(.word(word, style, href: href, decorations: decorations))
-			return
+		for run in Self.smallCapsRuns(of: word, style: style) {
+			tokens.append(.word(run.text, run.style, href: href, decorations: decorations))
 		}
+	}
+
+	/// Split `text` into the runs `font-variant-caps` draws it in: full-size
+	/// letters alternating with synthesised small capitals — lowercase letters
+	/// (and, for `all-small-caps`, capitals too) uppercased at a reduced size.
+	/// Without small caps the text is one run in `style`.
+	static func smallCapsRuns(of text: String, style: ComputedStyle) -> [(text: String, style: ComputedStyle)] {
+		guard style.fontVariantCaps != .normal else { return text.isEmpty ? [] : [(text, style)] }
 		var smallStyle = style
-		smallStyle.fontSize = style.fontSize * Self.smallCapsScale
+		smallStyle.fontSize = style.fontSize * smallCapsScale
+		var runs: [(text: String, style: ComputedStyle)] = []
 		var segment = ""
 		var segmentIsSmall = false
 		func flush() {
 			guard !segment.isEmpty else { return }
-			tokens.append(.word(segment, segmentIsSmall ? smallStyle : style, href: href, decorations: decorations))
+			runs.append((segment, segmentIsSmall ? smallStyle : style))
 			segment = ""
 		}
-		for character in word {
+		for character in text {
 			let isSmall = character.isLowercase
 				|| (style.fontVariantCaps == .allSmallCaps && character.isUppercase)
 			if isSmall != segmentIsSmall { flush() }
@@ -567,6 +574,7 @@ private func removingSoftHyphens(from word: String, style: ComputedStyle) -> (wo
 			segment += isSmall ? character.uppercased() : String(character)
 		}
 		flush()
+		return runs
 	}
 
 	/// The size of a synthesised small capital relative to the font size, as

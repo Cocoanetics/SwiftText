@@ -46,6 +46,19 @@ struct SmallCapsTests {
 		#expect(texts.last == "Beginnings")
 	}
 
+	@Test("A running header is set in small capitals")
+	func marginBox() async throws {
+		let css = """
+		@page { margin: 48px; @top-center { content: "Header"; font-family: sans-serif; font-size: 20px; font-variant: small-caps; } }
+		"""
+		let data = try await HTMLRenderer.renderPDF(html: "<p>Body</p>", css: [css],
+		                                            options: RenderOptions(compressStreams: false, imageLoader: nil))
+		let operators = String(decoding: data, as: UTF8.self)
+		#expect(operators.contains("(H) Tj"))
+		#expect(operators.contains("(EADER) Tj"))
+		#expect(!operators.contains("(Header) Tj"))
+	}
+
 	// MARK: - Helpers
 
 	private func paragraphFragments(_ html: String) async throws -> [TextFragment] {

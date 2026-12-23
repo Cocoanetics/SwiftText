@@ -502,12 +502,19 @@ public final class Painter {
 			case .topCenter, .bottomCenter: maxWidth = neighbours.isEmpty ? contentWidth : contentWidth / 3
 			default: maxWidth = !neighbours.isEmpty ? contentWidth / 2 - 6 : contentWidth
 			}
+			// Small capitals are drawn as runs of two sizes (see `smallCapsRuns`).
+			func runs(_ text: String) -> [(text: String, style: ComputedStyle)] {
+				LayoutEngine.smallCapsRuns(of: text, style: box.style)
+			}
+			func width(_ text: String) -> Double {
+				runs(text).reduce(0) { $0 + font.width(of: $1.text, size: $1.style.fontSize) }
+			}
 			var text = box.text
-			if font.width(of: text, size: box.style.fontSize) > maxWidth {
-				while !text.isEmpty && font.width(of: text + "…", size: box.style.fontSize) > maxWidth { text.removeLast() }
+			if width(text) > maxWidth {
+				while !text.isEmpty && width(text + "…") > maxWidth { text.removeLast() }
 				text += "…"
 			}
-			let textWidth = font.width(of: text, size: box.style.fontSize)
+			let textWidth = width(text)
 
 			let extra = max(0, contentWidth - textWidth)
 			let rtl = box.style.direction == .rtl
@@ -528,13 +535,16 @@ public final class Painter {
 
 			stream.beginText()
 			stream.setColorRGB(box.style.color.red, box.style.color.green, box.style.color.blue)
-			stream.setFontSize(resource, box.style.fontSize)
 			stream.moveTextTo(x, geometry.pageHeightPx - baselineY)
-			switch font {
-			case .standard:
-				stream.showRawString(encodeWinAnsi(text))
-			case .embedded(let embedded):
-				stream.showHexString(encodeGlyphs(text, font: embedded, fontKey: font.key))
+			// Each run advances the text position past itself, so the next follows on.
+			for run in runs(text) {
+				stream.setFontSize(resource, run.style.fontSize)
+				switch font {
+				case .standard:
+					stream.showRawString(encodeWinAnsi(run.text))
+				case .embedded(let embedded):
+					stream.showHexString(encodeGlyphs(run.text, font: embedded, fontKey: font.key))
+				}
 			}
 			stream.endText()
 		}
