@@ -145,6 +145,20 @@ struct CascadeTests {
 		#expect(plain.backgroundColor == RGBA(245.0 / 255, 245.0 / 255, 245.0 / 255, 1))
 	}
 
+	@Test("A background shorthand with an unsupported color syntax keeps the earlier fallback")
+	func backgroundShorthandUnsupportedColorKeepsFallback() {
+		let resolver = StyleResolver(authorStyleSheets: [
+			".box { background: #eee; background: rgb(240 240 240) }",
+			".modern { background: #eee; background: oklch(95% 0 0) }",
+			".image { background: #eee; background: url(x.png) no-repeat center / 50% }"
+		])
+		let gray = RGBA(238.0 / 255, 238.0 / 255, 238.0 / 255, 1)
+		#expect(style(Element("p", ["class": "box"]), resolver: resolver).backgroundColor == gray)
+		#expect(style(Element("p", ["class": "modern"]), resolver: resolver).backgroundColor == gray)
+		// An image-only shorthand is valid and resets the color, as in a browser.
+		#expect(style(Element("p", ["class": "image"]), resolver: resolver).backgroundColor == nil)
+	}
+
 	@Test("Author rules override the UA, and em margins follow the new size")
 	func authorOverride() {
 		let resolver = StyleResolver(authorStyleSheets: ["p { color: red; font-size: 20px }"])

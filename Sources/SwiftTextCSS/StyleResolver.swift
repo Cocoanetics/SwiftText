@@ -313,9 +313,14 @@ private func expand(_ declaration: Declaration) -> [(name: String, value: [Compo
 		if globalKeyword(value) != nil {
 			return [("background-color", value)]
 		}
-		if let color = significant(value).first(where: { parseColor($0) != nil }) {
+		let tokens = significant(value)
+		if let color = tokens.first(where: { parseColor($0) != nil }) {
 			return [("background-color", [color])]
 		}
+		// Reset only when every token is a recognised non-color component. A
+		// color syntax `parseColor` lacks (`rgb(0 0 0 / 50%)`, `oklch()`, `var()`)
+		// drops the declaration instead, keeping an earlier fallback color.
+		guard !tokens.isEmpty, tokens.allSatisfy(isNonColorBackgroundToken) else { return [] }
 		return [("background-color", [keyword("transparent")])]
 	default:
 		return [(name, value)]
@@ -382,6 +387,37 @@ private func isBorderWidthToken(_ token: ComponentValue) -> Bool {
 		return true
 	case .ident(let name):
 		return ["thin", "medium", "thick"].contains(name.asciiLowercased)
+	default:
+		return false
+	}
+}
+
+private let backgroundKeywords: Set<String> = [
+	"none", "auto", "cover", "contain",
+	"repeat", "repeat-x", "repeat-y", "no-repeat", "space", "round",
+	"left", "right", "top", "bottom", "center",
+	"scroll", "fixed", "local",
+	"border-box", "padding-box", "content-box", "text"
+]
+
+private let backgroundImageFunctions: Set<String> = [
+	"url", "image", "image-set", "-webkit-image-set", "cross-fade", "element",
+	"linear-gradient", "radial-gradient", "conic-gradient",
+	"repeating-linear-gradient", "repeating-radial-gradient", "repeating-conic-gradient"
+]
+
+/// Whether `token` is a `background` shorthand component other than a color:
+/// an image, a position/size length, or a repeat/attachment/box keyword.
+private func isNonColorBackgroundToken(_ token: ComponentValue) -> Bool {
+	switch token.token {
+	case .ident(let name):
+		return backgroundKeywords.contains(name.asciiLowercased)
+	case .function(let name, _):
+		return backgroundImageFunctions.contains(name.asciiLowercased)
+	case .url, .number, .percentage, .dimension:
+		return true
+	case .literal(let literal):
+		return literal == "/" || literal == ","
 	default:
 		return false
 	}
