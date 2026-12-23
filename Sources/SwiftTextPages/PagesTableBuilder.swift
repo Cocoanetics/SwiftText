@@ -192,16 +192,16 @@ enum PagesTableBuilder {
 
 	/// A `TSP.Color` in the RGB "model 1" form Pages uses for fills and strokes.
 	static func tspColor(_ c: PagesColor) -> TSP_Color {
-		var tsp = TSP_Color(); tsp.model = 1
+		let tsp = TSP_Color(); tsp.model = 1
 		tsp.r = c.red; tsp.g = c.green; tsp.b = c.blue; tsp.a = c.alpha
 		return tsp
 	}
 	/// A solid `TSD.StrokeArchive` (color + width). The solid `pattern` is required or
 	/// Pages renders nothing.
 	static func strokeArchive(_ border: PagesCellBorder) -> TSD_StrokeArchive {
-		var s = TSD_StrokeArchive(); s.color = tspColor(border.color); s.width = border.width
+		let s = TSD_StrokeArchive(); s.color = tspColor(border.color); s.width = border.width
 		s.cap = 0; s.join = 0                          // butt cap, miter join
-		var pattern = TSD_StrokePatternArchive()
+		let pattern = TSD_StrokePatternArchive()
 		pattern.type = 1                               // TSDSolidPattern
 		pattern.phase = 0; pattern.count = 0
 		s.pattern = pattern
@@ -213,17 +213,17 @@ enum PagesTableBuilder {
 	/// fill / vertical alignment / wrap. Lives in `DocumentStylesheet`. Borders are NOT
 	/// here — Pages paints cell borders from the table stroke sidecar (see `strokeSidecar`).
 	static func cellStyleArchive(_ appearance: PagesCellAppearance, parent: UInt64) -> [UInt8] {
-		var sup = TSS_StyleArchive()
-		var parentRef = TSP_Reference(); parentRef.identifier = parent; sup.parent = parentRef
+		let sup = TSS_StyleArchive()
+		let parentRef = TSP_Reference(); parentRef.identifier = parent; sup.parent = parentRef
 		sup.isVariation = true
-		var sheetRef = TSP_Reference(); sheetRef.identifier = stylesheetID; sup.stylesheet = sheetRef
+		let sheetRef = TSP_Reference(); sheetRef.identifier = stylesheetID; sup.stylesheet = sheetRef
 
-		var props = TST_CellStylePropertiesArchive()
-		if let fill = appearance.fill { var f = TSD_FillArchive(); f.color = tspColor(fill); props.cellFill = f }
+		let props = TST_CellStylePropertiesArchive()
+		if let fill = appearance.fill { let f = TSD_FillArchive(); f.color = tspColor(fill); props.cellFill = f }
 		if let valign = appearance.verticalAlignment { props.verticalAlignment = valign.rawValue }
 		if let wrap = appearance.textWrap { props.textWrap = wrap }
 
-		var cellStyle = TST_CellStyleArchive()
+		let cellStyle = TST_CellStyleArchive()
 		cellStyle.super = sup
 		cellStyle.overrideCount = 1
 		cellStyle.cellProperties = props
@@ -270,10 +270,10 @@ enum PagesTableBuilder {
 		func buildLayers(_ map: [Int: [(Int, PagesCellBorder)]]) -> [UInt64] {
 			var ids = [UInt64]()
 			for (lineIndex, runs) in map.sorted(by: { $0.key < $1.key }) {
-				var layer = TST_StrokeLayerArchive()
+				let layer = TST_StrokeLayerArchive()
 				layer.rowColumnIndex = UInt32(lineIndex)
 				for (origin, border) in runs.sorted(by: { $0.0 < $1.0 }) {
-					var run = TST_StrokeLayerArchive_StrokeRunArchive()
+					let run = TST_StrokeLayerArchive_StrokeRunArchive()
 					run.origin = Int32(origin); run.length = 1
 					run.stroke = strokeArchive(border); run.order = order; order += 1
 					layer.strokeRuns.append(run)
@@ -286,9 +286,9 @@ enum PagesTableBuilder {
 		}
 		let leftIDs = buildLayers(left), rightIDs = buildLayers(right)
 		let topIDs = buildLayers(top), bottomIDs = buildLayers(bottom)
-		func refs(_ ids: [UInt64]) -> [TSP_Reference] { ids.map { var r = TSP_Reference(); r.identifier = $0; return r } }
+		func refs(_ ids: [UInt64]) -> [TSP_Reference] { ids.map { let r = TSP_Reference(); r.identifier = $0; return r } }
 
-		var sidecar = TST_StrokeSidecarArchive()
+		let sidecar = TST_StrokeSidecarArchive()
 		sidecar.maxOrder = order
 		sidecar.columnCount = UInt32(table.columns)
 		sidecar.rowCount = UInt32(table.rows)
