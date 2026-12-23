@@ -125,6 +125,26 @@ struct CascadeTests {
 		#expect(resolved.borderStyle.top == .solid)
 	}
 
+	@Test("A background shorthand without a color resets the background color")
+	func backgroundShorthandResetsColor() {
+		// The built-in inline-code chip, then an author rule taking it off again.
+		let resolver = StyleResolver(authorStyleSheets: [
+			"code { background: #f5f5f5; border: 1px solid #e0e0e0; padding: 0.1em 0.4em }",
+			"td code { display: block; background: none; border: 0; padding: 0 }"
+		])
+		let cell = Element("td")
+		let code = Element("code")
+		cell.adding(code)
+		let resolved = style(code, resolver: resolver)
+		#expect(resolved.backgroundColor == nil)
+		#expect(resolved.borderWidth.top == 0)
+		#expect(resolved.padding.left == .px(0))
+		#expect(resolved.display == .block)
+
+		let plain = style(Element("code"), resolver: resolver)
+		#expect(plain.backgroundColor == RGBA(245.0 / 255, 245.0 / 255, 245.0 / 255, 1))
+	}
+
 	@Test("Author rules override the UA, and em margins follow the new size")
 	func authorOverride() {
 		let resolver = StyleResolver(authorStyleSheets: ["p { color: red; font-size: 20px }"])

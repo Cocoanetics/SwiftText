@@ -307,11 +307,16 @@ private func expand(_ declaration: Declaration) -> [(name: String, value: [Compo
 		// into one cascade slot so specificity and source order decide normally.
 		return [("overflow-wrap", value)]
 	case "background":
-		// Minimal: pull out a color if present.
+		// Minimal: only the color longhand is supported. Like every shorthand,
+		// `background` resets the longhands it omits, so `background: none`
+		// clears an earlier color (e.g. the UA's inline-code chip) to transparent.
+		if globalKeyword(value) != nil {
+			return [("background-color", value)]
+		}
 		if let color = significant(value).first(where: { parseColor($0) != nil }) {
 			return [("background-color", [color])]
 		}
-		return []
+		return [("background-color", [keyword("transparent")])]
 	default:
 		return [(name, value)]
 	}
