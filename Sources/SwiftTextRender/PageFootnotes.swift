@@ -106,12 +106,16 @@ struct FootnoteSet {
 
 	/// The id of the note a link points at, if it is a link to one.
 	static func noteID(inHref href: String, baseURL: URL?) -> String? {
-		var fragment = Substring(href)
-		if !fragment.hasPrefix("#") {
-			guard let base = baseURL?.absoluteString, fragment.hasPrefix(base) else { return nil }
-			fragment = fragment.dropFirst(base.count)
-		}
-		return fragment.hasPrefix("#fn-") ? String(fragment.dropFirst()) : nil
+		guard let fragment = fragment(ofHref: href, baseURL: baseURL), fragment.hasPrefix("fn-") else { return nil }
+		return fragment
+	}
+
+	/// The fragment of a link into the document itself, without the `#`. The DOM resolves
+	/// `#x` against the base URL, so it can arrive as `file:///folder/#x`.
+	static func fragment(ofHref href: String, baseURL: URL?) -> String? {
+		if href.hasPrefix("#") { return String(href.dropFirst()) }
+		guard let base = baseURL?.absoluteString, href.hasPrefix(base + "#") else { return nil }
+		return String(href.dropFirst(base.count + 1))
 	}
 
 	// MARK: - Layout

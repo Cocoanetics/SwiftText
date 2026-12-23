@@ -86,6 +86,7 @@ public final class Painter {
 	private let builder: FontResourceBuilder
 	private var linkAnnotations: [PDFDictionary] = []
 	private let internalAnchors: Set<String>
+	private let baseURL: URL?
 	/// Annotations whose `href` names a known anchor. Their `/A` action is a
 	/// `/URI` placeholder until the caller, who knows the page objects, swaps in
 	/// a `/GoTo`.
@@ -94,7 +95,8 @@ public final class Painter {
 	private var paintingRepeatedHeader = false
 
 	public init(geometry: PageGeometry, fonts: FontBook, builder: FontResourceBuilder, compress: Bool = true,
-	            internalAnchors: Set<String> = []) {
+	            internalAnchors: Set<String> = [], baseURL: URL? = nil) {
+		self.baseURL = baseURL
 		self.internalAnchors = internalAnchors
 		self.geometry = geometry
 		self.fonts = fonts
@@ -702,8 +704,7 @@ public final class Painter {
 			("A", PDFDictionary([("S", "/URI"), ("URI", PDFString(href))]))
 		])
 		linkAnnotations.append(annotation)
-		if href.hasPrefix("#") {
-			let fragment = String(href.dropFirst())
+		if let fragment = FootnoteSet.fragment(ofHref: href, baseURL: baseURL) {
 			let id = internalAnchors.contains(fragment) ? fragment : fragment.removingPercentEncoding
 			if let id, internalAnchors.contains(id) { internalLinks.append((annotation, id)) }
 		}

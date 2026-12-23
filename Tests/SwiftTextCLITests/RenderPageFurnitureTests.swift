@@ -465,6 +465,20 @@ struct RenderPageFurnitureTests {
 		#expect(abs((right - left) / 72 * 25.4 - 5) < 1.5, "inside margin should be 5 mm wider on the recto, got \(right) vs \(left)")
 	}
 
+	@Test("contents links jump to their chapter, also with mirrored margins and running heads", .timeLimit(.minutes(3)), arguments: ["swift", "webkit"])
+	func contentsLinksAreInternal(engine: String) async throws {
+		let markdown = "# Eins — Anfang\n\nText.\n\n# Zwei\n\nText, siehe [oben](#eins--anfang) und [außen](https://example.com/x).\n\n# Drei\n\nText.\n"
+		let css = "@page { margin: 20mm; }\n@page :right { margin-left: 22mm; margin-right: 17mm; }\n@page :left { margin-left: 17mm; margin-right: 22mm; }\n"
+		for arguments in [["--toc"], ["--toc", "--running-heads", "--chapter-start", "right", "--footnotes", "page"]] {
+			let document = try await render(markdown, arguments: arguments, css: css, engine: engine)
+			let annotations = (0..<document.pageCount).flatMap { document.page(at: $0)?.annotations ?? [] }
+			#expect(annotations.compactMap(\.url).allSatisfy { $0.absoluteString == "https://example.com/x" }, "\(annotations.compactMap(\.url))")
+			let targets = Set(annotations.compactMap { ($0.action as? PDFActionGoTo)?.destination ?? $0.destination }.compactMap { $0.page?.string }
+				.compactMap { page in ["Eins", "Zwei", "Drei"].first { page.contains($0 == "Eins" ? "Anfang" : $0) && !page.contains("Contents") } })
+			#expect(targets == ["Eins", "Zwei", "Drei"], "\(engine) \(arguments): \(targets)")
+		}
+	}
+
 	@Test("webkit: header bands match the printed vertical content box", .timeLimit(.minutes(2)), arguments: [false, true])
 	func webkitVerticalFurnitureBands(blankPages: Bool) async throws {
 		let markdown = "<p class=\"marker\">FIRST-MARKER</p>\n\n<p class=\"marker\">SECOND-MARKER</p>\n\n<p class=\"marker\">THIRD-MARKER</p>"

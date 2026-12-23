@@ -30,6 +30,15 @@ struct InternalLinkTests {
 		#expect(text.contains("/URI (https://example.com/x)"))
 	}
 
+	@Test("A #fragment link stays internal when the document has a base URL", arguments: ["file:///tmp/book/", "https://example.com/book.html"])
+	func fragmentWithBaseURL(base: String) async throws {
+		let result = try await HTMLRenderer.renderPDFWithAnchors(html: Self.html, baseURL: URL(string: base), options: Self.options)
+		let text = String(decoding: result.data, as: UTF8.self)
+		#expect(text.contains("/S /GoTo"))
+		#expect(!text.contains("#target)"))
+		#expect(text.contains("/URI (https://example.com/x)"))
+	}
+
 	@Test("renderPDF still returns the PDF bytes")
 	func wrapperMatches() async throws {
 		let data = try await HTMLRenderer.renderPDF(html: Self.html, options: Self.options)
