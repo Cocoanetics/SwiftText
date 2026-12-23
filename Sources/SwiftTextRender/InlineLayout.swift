@@ -225,9 +225,10 @@ extension LayoutEngine {
 		/// new line first if it does not fit after the pending space.
 		func placeAtomic(_ control: TextFragment.InlineControl, width: Double, style: ComputedStyle, href: String?, tokenIndex: Int) {
 			let precedingSpaceWidth = pendingSpace.map(spaceWidth) ?? 0
+			let mayBreakBefore = style.whiteSpace.wraps || pendingSpace?.whiteSpace.wraps == true
 			// The slack lets boxes whose percentage widths add up to the line
 			// (two columns of 50%) share it despite rounding.
-			if style.whiteSpace.wraps, penX + precedingSpaceWidth + width > contentWidth + 0.01, !fragments.isEmpty {
+			if mayBreakBefore, penX + precedingSpaceWidth + width > contentWidth + 0.01, !fragments.isEmpty {
 				finishLine(isLast: false)
 			} else {
 				penX += precedingSpaceWidth
@@ -281,8 +282,9 @@ extension LayoutEngine {
 
 		/// Break a word group that does not fit. Each line takes as many of its
 		/// segments — the stretches between break opportunities — as fit, and a
-		/// line that ends at a hyphenation point gets a hyphen.
-		func breakWords(_ parts: [WordGroupPart], mayBreakBefore: Bool) {
+		/// line that ends at a hyphenation point gets a hyphen. The last segment
+		/// needs room for `trailing` as well: the rest of the phrase it is part of.
+		func breakWords(_ parts: [WordGroupPart], mayBreakBefore: Bool, trailing: Double) {
 			let cut = WordGroupBreaks(parts, hyphenating: true)
 			let units = cut.units
 			let boundaries = cut.breaks.sorted() + [units.count]
@@ -345,7 +347,7 @@ extension LayoutEngine {
 			while next < boundaries.count {
 				if next == 0, !fragments.isEmpty, let space = pendingSpace {
 					let width = spaceWidth(space)
-					let first = segmentWidths[0] + (boundaries.count > 1 ? hyphenWidth(after: 0) : 0)
+					let first = segmentWidths[0] + (boundaries.count > 1 ? hyphenWidth(after: 0) : trailing)
 					if mayBreakBefore, penX + width + first > contentWidth {
 						finishLine(isLast: false)
 					} else {
@@ -360,13 +362,13 @@ extension LayoutEngine {
 				var width = 0.0
 				while taken < boundaries.count {
 					width += segmentWidths[taken]
-					let tail = taken == boundaries.count - 1 ? 0 : hyphenWidth(after: taken)
+					let tail = taken == boundaries.count - 1 ? trailing : hyphenWidth(after: taken)
 					if penX + width + tail > contentWidth { break }
 					taken += 1
 				}
 				if taken == next {
 					// Inside the group the line breaks at a break opportunity; before
-					// it, only where its first word wraps.
+					// it, only where its first word or the space before it wraps.
 					if !fragments.isEmpty, next > 0 || mayBreakBefore {
 						if next > 0, let hyphen = hyphens[boundaries[next - 1]] {
 							append([hyphen.piece], of: hyphen.word)
@@ -381,10 +383,44 @@ extension LayoutEngine {
 			}
 		}
 
-		/// Place a word group (see `wordGroup`): whole where it fits after the
-		/// pending space, otherwise broken where its joined text may break.
-		func placeWords(_ group: Range<Int>) {
-			let parts: [WordGroupPart] = group.compactMap { index in
+		/// Whether a word group's own text lets the line break before it.
+		func firstWordWraps(_ parts: [WordGroupPart]) -> Bool {
+			for case .word(let word) in parts { return word.style.whiteSpace.wraps }
+			return true
+		}
+
+		/// The width that has to follow a word group on its line. A space set in
+		/// `white-space: nowrap` is no break opportunity, so the words after it
+		/// belong to the same phrase, up to the first place where that may break.
+		func phraseWidth(after group: Range<Int>) -> Double {
+			var width = 0.0
+			var index = group.upperBound
+			while index < tokens.count, case .space(let style) = tokens[index], !style.whiteSpace.wraps {
+				var next = index + 1
+				while next < tokens.count, case .space(let style) = tokens[next] {
+					if style.whiteSpace.wraps { return width }
+					next += 1
+				}
+				guard let following = Self.wordGroup(in: tokens, from: next) else { return width }
+				let parts = measuredParts(of: following)
+				if firstWordWraps(parts) { return width }
+				width += spaceWidth(style)
+				let cut = WordGroupBreaks(parts, hyphenating: true)
+				if let first = cut.breaks.min() {
+					width += cut.units[..<first].reduce(0) { $0 + $1.width }
+					if let part = cut.hyphenBreaks[first], case .word(let word) = parts[part] {
+						width += addedHyphen(for: word.style).width
+					}
+					return width
+				}
+				width += parts.reduce(0) { $0 + $1.width }
+				index = following.upperBound
+			}
+			return width
+		}
+
+		func measuredParts(of group: Range<Int>) -> [WordGroupPart] {
+			group.compactMap { index in
 				switch tokens[index] {
 				case .word(let text, let style, let href, let decorations):
 					return .word(measureWord(text, style: style, href: href, decorations: decorations,
@@ -395,15 +431,26 @@ extension LayoutEngine {
 					return nil
 				}
 			}
-			let wraps = parts.compactMap { part -> Bool? in
-				guard case .word(let word) = part else { return nil }
+		}
+
+		/// Place a word group (see `wordGroup`): whole where it fits after the
+		/// pending space, otherwise broken where its joined text may break. The
+		/// line may also break at the pending space, where that wraps: a phrase
+		/// in `white-space: nowrap` moves to the next line as a whole.
+		func placeWords(_ group: Range<Int>) {
+			let parts = measuredParts(of: group)
+			let mayBreakBefore = firstWordWraps(parts) || pendingSpace?.whiteSpace.wraps == true
+			let mayBreakInside = parts.contains { part in
+				guard case .word(let word) = part else { return false }
 				return word.style.whiteSpace.wraps
 			}
-			let space = pendingSpace.map(spaceWidth) ?? 0
-			if wraps.contains(true), penX + space + parts.reduce(0, { $0 + $1.width }) > contentWidth + 0.001 {
-				// Whether the line may break before the group is its first word's `white-space`.
-				breakWords(parts, mayBreakBefore: wraps.first ?? true)
-				return
+			if mayBreakBefore || mayBreakInside {
+				let space = pendingSpace.map(spaceWidth) ?? 0
+				let trailing = phraseWidth(after: group)
+				if penX + space + parts.reduce(0, { $0 + $1.width }) + trailing > contentWidth + 0.001 {
+					breakWords(parts, mayBreakBefore: mayBreakBefore, trailing: trailing)
+					return
+				}
 			}
 			if !fragments.isEmpty, let style = pendingSpace {
 				penX += spaceWidth(style)
@@ -422,7 +469,10 @@ extension LayoutEngine {
 		for (tokenIndex, token) in tokens.enumerated() where tokenIndex >= groupEnd {
 			switch token {
 			case .space(let style):
-				if !fragments.isEmpty { pendingSpace = style }
+				// Spaces collapse into one, which still wraps where any of them does.
+				if !fragments.isEmpty, style.whiteSpace.wraps || pendingSpace?.whiteSpace.wraps != true {
+					pendingSpace = style
+				}
 			case .forcedBreak(let style):
 				if !fragments.isEmpty {
 					finishLine(isLast: false)

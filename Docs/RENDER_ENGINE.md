@@ -93,7 +93,8 @@ metrics — no embedding needed.
 - Block stacking and inline layout with greedy line breaking at UAX #14 break
   opportunities, whitespace collapsing, and `white-space: pre`/`nowrap`. A
   style change is no break opportunity: words that touch break as one text, so
-  a full stop after emphasis stays on the line with the word.
+  a full stop after emphasis stays on the line with the word. A `nowrap` phrase
+  that does not fit after an ordinary space moves to the next line as a whole.
 - `text-align` left/right/center/**justify**; `<br>` and `<pre>` line breaks.
 - Backgrounds, solid borders, color (`color`, named/#hex/rgb()/hsl()).
 - Fonts: base-14 + embedded OpenType; bold/italic/family selection.

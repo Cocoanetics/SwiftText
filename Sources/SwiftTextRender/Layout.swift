@@ -882,8 +882,10 @@ public final class LayoutEngine {
 			}
 			hasContent = true
 		}
+		/// The line may break before content that wraps, or that follows a space
+		/// that does.
 		func prepareContent(wrapping wraps: Bool) {
-			if wraps, hasContent {
+			if wraps || pendingSpace?.whiteSpace.wraps == true, hasContent {
 				finishRun()
 				hasContent = false
 			} else if let space = pendingSpace {
@@ -891,8 +893,8 @@ public final class LayoutEngine {
 			}
 			pendingSpace = nil
 		}
-		/// A word group (see `wordGroup`) breaks before it where its first word
-		/// wraps, and inside it only where its joined text may.
+		/// A word group (see `wordGroup`) breaks before it where its first word or
+		/// the space before it wraps, and inside it only where its joined text may.
 		func addWords(_ group: Range<Int>) {
 			let wraps = tokens[group].lazy.compactMap { token -> Bool? in
 				guard case .word(_, let style, _, _) = token else { return nil }
@@ -909,7 +911,10 @@ public final class LayoutEngine {
 		for (index, token) in tokens.enumerated() where index >= groupEnd {
 			switch token {
 			case .space(let style):
-				if hasContent { pendingSpace = style }
+				// Spaces collapse into one, which still wraps where any of them does.
+				if hasContent, style.whiteSpace.wraps || pendingSpace?.whiteSpace.wraps != true {
+					pendingSpace = style
+				}
 			case .forcedBreak:
 				finishRun()
 				hasContent = false
