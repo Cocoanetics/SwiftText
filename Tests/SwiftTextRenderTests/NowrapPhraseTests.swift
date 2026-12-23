@@ -121,6 +121,24 @@ struct NowrapPhraseTests {
 			== [[Self.filler(22), ""], ["kilometres", "away"]])
 	}
 
+	/// The line skips an image of no size, and the spaces around it collapse
+	/// into one: the phrase fits after the filler with less than a space to spare.
+	@Test("An image of no size in a phrase takes no room")
+	func zeroSizeImageInPhrase() async throws {
+		let image = "<img src=\"\(Self.pixel)\" style=\"width: 0; height: 0\">"
+		let html = "<p>\(Self.filler(18)) <span class=\"phrase\">ten \(image) kilometres</span> away</p>"
+		#expect(try await lineTexts(html) == [[Self.filler(18), "ten", "kilometres"], ["away"]])
+	}
+
+	/// The line skips an image of no size, so it is no break opportunity: the
+	/// phrases on both sides of it move to the next line together.
+	@Test("An image of no size between two nowrap phrases keeps them together")
+	func zeroSizeImageBetweenPhrases() async throws {
+		let image = "<img src=\"\(Self.pixel)\" style=\"width: 0; height: 0\">"
+		let html = "<p>\(Self.filler(22)) <nobr>ten</nobr>\(image)<nobr>kilometres</nobr> away</p>"
+		#expect(try await lineTexts(html) == [[Self.filler(22)], ["tenkilometres", "away"]])
+	}
+
 	/// Min-content sizing breaks where layout does: the column is as wide as the
 	/// phrase, not as the phrase and the word before it.
 	@Test("A table column is sized to the phrase")
@@ -140,6 +158,20 @@ struct NowrapPhraseTests {
 		let fonts = FontBook()
 		let words = fonts.font(for: paragraph.style).width(of: "ten  kilometres", size: paragraph.style.fontSize)
 		#expect(abs(LayoutEngine(fonts: fonts).minContentWidth(of: paragraph) - words - 32) < 0.01)
+	}
+
+	/// The space before the phrase and the smaller one that opens it collapse
+	/// into the one that wraps, which layout sets. Max-content sizing counts
+	/// that one too, so a box sized to its content still holds the line.
+	@Test("A box that shrinks to fit holds a phrase that opens with a smaller space", arguments: [
+		("<table><tr><td id=\"box\">", "</td></tr></table>"),
+		("<p><span id=\"box\" style=\"display: inline-block\">", "</span></p>")
+	])
+	func maxContentWidth(_ open: String, _ close: String) async throws {
+		let phrase = "<span class=\"phrase\" style=\"font-size: 9pt\"> 60.96 EUR</span>"
+		let root = try await layoutTree("\(open)Total \(phrase)\(close)")
+		let box = try #require(firstBlock(in: root) { $0.element?.attributeValue("id") == "box" })
+		#expect(box.lines.count == 1)
 	}
 
 	// MARK: - Helpers
@@ -176,10 +208,14 @@ struct NowrapPhraseTests {
 		return rootBox
 	}
 
+	/// The first block that matches, looking into inline-blocks too.
 	private func firstBlock(in box: BlockBox, where predicate: (BlockBox) -> Bool) -> BlockBox? {
 		if predicate(box) { return box }
 		for case let child as BlockBox in box.children {
 			if let found = firstBlock(in: child, where: predicate) { return found }
+		}
+		for case .block(let inner, _, _)? in box.lines.flatMap(\.fragments).map(\.inlineControl) {
+			if let found = firstBlock(in: inner, where: predicate) { return found }
 		}
 		return nil
 	}

@@ -430,8 +430,11 @@ extension LayoutEngine {
 					if style.whiteSpace.wraps { return width }
 					add(checkboxWidth(style))
 				case .image(let image, let style, _):
+					let metrics = replacedBoxMetrics(of: image, style: style, containingWidth: contentWidth)
+					// The line skips an image of no size, so the phrase goes on past it.
+					if metrics.width == 0, metrics.height == 0 { break }
 					if style.whiteSpace.wraps { return width }
-					add(replacedBoxMetrics(of: image, style: style, containingWidth: contentWidth).width)
+					add(metrics.width)
 				case .spacer(let edge):
 					let edgeWidth = edge.width(percentageBasis: contentWidth)
 					if edge.isLeading { startEdges += edgeWidth } else { width += edgeWidth }

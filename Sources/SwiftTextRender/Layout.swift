@@ -822,7 +822,10 @@ public final class LayoutEngine {
 		for token in tokens {
 			switch token {
 			case .space(let style):
-				if hasContent { pendingSpace = style }
+				// Spaces collapse into the one layout keeps (see `layoutInline`).
+				if hasContent, style.whiteSpace.wraps || pendingSpace?.whiteSpace.wraps != true {
+					pendingSpace = style
+				}
 			case .forcedBreak:
 				maximum = max(maximum, lineWidth)
 				lineWidth = 0
