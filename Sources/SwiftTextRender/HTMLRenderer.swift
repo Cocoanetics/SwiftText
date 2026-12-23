@@ -293,7 +293,7 @@ public enum HTMLRenderer {
 				                            margins: run.margins, columnTop: slice.top, sliceHeightPx: slice.bottom - slice.top,
 				                            contentOffsetPx: slice.repeatedHeader?.reservedHeight ?? 0, offsetXPx: shift)
 				let painter = Painter(geometry: geometry, fonts: fonts, builder: fontBuilder, compress: options.compressStreams,
-				                      internalAnchors: anchorNames)
+				                      internalAnchors: anchorNames, baseURL: baseURL)
 				// A blank page inserted to put the next block on the right side of the
 				// spread is counted but carries nothing: no content, no running head,
 				// no page number.
