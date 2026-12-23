@@ -843,7 +843,10 @@ public final class LayoutEngine {
 		for token in tokens {
 			switch token {
 			case .space(let style):
-				if hasContent { pendingSpace = style }
+				// Spaces collapse into the one layout keeps (see `layoutInline`).
+				if hasContent, style.whiteSpace.wraps || pendingSpace?.whiteSpace.wraps != true {
+					pendingSpace = style
+				}
 			case .forcedBreak:
 				maximum = max(maximum, lineWidth)
 				lineWidth = 0
@@ -903,8 +906,10 @@ public final class LayoutEngine {
 			}
 			hasContent = true
 		}
+		/// The line may break before content that wraps, or that follows a space
+		/// that does.
 		func prepareContent(wrapping wraps: Bool) {
-			if wraps, hasContent {
+			if wraps || pendingSpace?.whiteSpace.wraps == true, hasContent {
 				finishRun()
 				hasContent = false
 			} else if let space = pendingSpace {
@@ -912,8 +917,8 @@ public final class LayoutEngine {
 			}
 			pendingSpace = nil
 		}
-		/// A word group (see `wordGroup`) breaks before it where its first word
-		/// wraps, and inside it only where its joined text may.
+		/// A word group (see `wordGroup`) breaks before it where its first word or
+		/// the space before it wraps, and inside it only where its joined text may.
 		func addWords(_ group: Range<Int>) {
 			let wraps = tokens[group].lazy.compactMap { token -> Bool? in
 				guard case .word(_, let style, _, _) = token else { return nil }
@@ -930,7 +935,10 @@ public final class LayoutEngine {
 		for (index, token) in tokens.enumerated() where index >= groupEnd {
 			switch token {
 			case .space(let style):
-				if hasContent { pendingSpace = style }
+				// Spaces collapse into one, which still wraps where any of them does.
+				if hasContent, style.whiteSpace.wraps || pendingSpace?.whiteSpace.wraps != true {
+					pendingSpace = style
+				}
 			case .forcedBreak:
 				finishRun()
 				hasContent = false
@@ -942,15 +950,21 @@ public final class LayoutEngine {
 					+ style.fontSize
 					+ (style.margin.right.resolved(percentageBasis: 0) ?? 0)
 			case .image(let image, let style, _):
-				// A line may break on either side of a replaced image, so it is a
-				// run of its own.
-				finishRun()
-				pendingSpace = nil
+				// A line may break on either side of a replaced image that wraps, so
+				// it is a run of its own. In a nowrap phrase it is part of the run.
+				if style.whiteSpace.wraps {
+					finishRun()
+					pendingSpace = nil
+				} else {
+					prepareContent(wrapping: false)
+				}
 				beginContent()
 				let metrics = replacedBoxMetrics(of: image, style: style, containingWidth: nil)
 				runWidth += isCompressibleReplaced(style) ? metrics.width - metrics.contentWidth : metrics.width
-				finishRun()
-				hasContent = false
+				if style.whiteSpace.wraps {
+					finishRun()
+					hasContent = false
+				}
 			case .block(let block, _):
 				// As for an image: a line may break on either side.
 				finishRun()
