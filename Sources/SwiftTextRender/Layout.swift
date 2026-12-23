@@ -926,15 +926,21 @@ public final class LayoutEngine {
 					+ style.fontSize
 					+ (style.margin.right.resolved(percentageBasis: 0) ?? 0)
 			case .image(let image, let style, _):
-				// A line may break on either side of a replaced image, so it is a
-				// run of its own.
-				finishRun()
-				pendingSpace = nil
+				// A line may break on either side of a replaced image that wraps, so
+				// it is a run of its own. In a nowrap phrase it is part of the run.
+				if style.whiteSpace.wraps {
+					finishRun()
+					pendingSpace = nil
+				} else {
+					prepareContent(wrapping: false)
+				}
 				beginContent()
 				let metrics = replacedBoxMetrics(of: image, style: style, containingWidth: nil)
 				runWidth += isCompressibleReplaced(style) ? metrics.width - metrics.contentWidth : metrics.width
-				finishRun()
-				hasContent = false
+				if style.whiteSpace.wraps {
+					finishRun()
+					hasContent = false
+				}
 			case .block(let block, _):
 				// As for an image: a line may break on either side.
 				finishRun()

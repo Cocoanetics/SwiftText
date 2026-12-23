@@ -21,6 +21,8 @@ struct NowrapPhraseTests {
 	"""
 	static let contentWidth = (100.0 - 2 * 8) / 25.4 * 96
 
+	static let pixel = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+
 	static func filler(_ count: Int) -> String { String(repeating: "M", count: count) }
 
 	@Test("A phrase that does not fit moves to the next line as a whole", arguments: [
@@ -83,6 +85,42 @@ struct NowrapPhraseTests {
 		#expect(lines.last?.fragments.first?.inlineControl != nil)
 	}
 
+	/// The label is part of the phrase, wherever the box stands in it.
+	@Test("A checkbox moves to the next line with its label", arguments: [
+		("<input type=\"checkbox\"> I agree to it", ["", "I", "agree", "to", "it"]),
+		("agree <input type=\"checkbox\"> or not", ["agree", "", "or", "not"]),
+		("<b><input type=\"checkbox\"></b> <i>I agree to it</i>", ["", "I", "agree", "to", "it"])
+	])
+	func checkboxLabel(_ phrase: String, _ words: [String]) async throws {
+		// The box and the first word of the phrase would still fit.
+		let html = "<p>\(Self.filler(22)) <span class=\"phrase\">\(phrase)</span> now</p>"
+		#expect(try await lineTexts(html) == [[Self.filler(22)], words + ["now"]])
+	}
+
+	@Test("An image in a nowrap phrase moves with the words around it")
+	func imageInPhrase() async throws {
+		let image = "<img src=\"\(Self.pixel)\" style=\"width: 24pt; height: 6pt\">"
+		let phrase = "<span class=\"phrase\">ten \(image) kilometres</span>"
+		#expect(try await lineTexts("<p>\(Self.filler(22)) \(phrase) away</p>")
+			== [[Self.filler(22)], ["ten", "", "kilometres", "away"]])
+		#expect(try await lineTexts("<p>\(Self.filler(10)) \(phrase) away</p>")
+			== [[Self.filler(10), "ten", "", "kilometres"], ["away"]])
+	}
+
+	/// The spaces in `pre` are text of their own, and no break opportunities either.
+	@Test("A preformatted phrase moves to the next line as a whole")
+	func preformattedPhrase() async throws {
+		let html = "<p>\(Self.filler(22)) <span style=\"white-space: pre\">let ten  = 10</span> now</p>"
+		#expect(try await lineTexts(html) == [[Self.filler(22)], ["let ten  = 10", "now"]])
+	}
+
+	@Test("An image that wraps leaves the words after it alone")
+	func imageOutsidePhrase() async throws {
+		let image = "<img src=\"\(Self.pixel)\" style=\"width: 24pt; height: 6pt\">"
+		#expect(try await lineTexts("<p>\(Self.filler(22)) \(image) kilometres away</p>")
+			== [[Self.filler(22), ""], ["kilometres", "away"]])
+	}
+
 	/// Min-content sizing breaks where layout does: the column is as wide as the
 	/// phrase, not as the phrase and the word before it.
 	@Test("A table column is sized to the phrase")
@@ -92,6 +130,16 @@ struct NowrapPhraseTests {
 		let fonts = FontBook()
 		let phrase = fonts.font(for: paragraph.style).width(of: "ten kilometres", size: paragraph.style.fontSize)
 		#expect(abs(LayoutEngine(fonts: fonts).minContentWidth(of: paragraph) - phrase) < 0.01)
+	}
+
+	@Test("A table column is sized to a phrase with an image in it")
+	func minContentWidthWithImage() async throws {
+		let image = "<img src=\"\(Self.pixel)\" style=\"width: 24pt; height: 6pt\">"
+		let root = try await layoutTree("<p>Several <span class=\"phrase\">ten \(image) kilometres</span> away</p>")
+		let paragraph = try #require(firstBlock(in: root) { $0.element?.localName == "p" })
+		let fonts = FontBook()
+		let words = fonts.font(for: paragraph.style).width(of: "ten  kilometres", size: paragraph.style.fontSize)
+		#expect(abs(LayoutEngine(fonts: fonts).minContentWidth(of: paragraph) - words - 32) < 0.01)
 	}
 
 	// MARK: - Helpers

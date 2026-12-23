@@ -222,13 +222,15 @@ extension LayoutEngine {
 		}
 
 		/// Place an unbreakable inline box — a checkbox or an image — moving to a
-		/// new line first if it does not fit after the pending space.
+		/// new line first if it does not fit after the pending space, with the rest
+		/// of the phrase it is part of.
 		func placeAtomic(_ control: TextFragment.InlineControl, width: Double, style: ComputedStyle, href: String?, tokenIndex: Int) {
 			let precedingSpaceWidth = pendingSpace.map(spaceWidth) ?? 0
 			let mayBreakBefore = style.whiteSpace.wraps || pendingSpace?.whiteSpace.wraps == true
 			// The slack lets boxes whose percentage widths add up to the line
 			// (two columns of 50%) share it despite rounding.
-			if mayBreakBefore, penX + precedingSpaceWidth + width > contentWidth + 0.01, !fragments.isEmpty {
+			if mayBreakBefore, !fragments.isEmpty,
+			   penX + precedingSpaceWidth + width + phraseWidth(from: tokenIndex + 1) > contentWidth + 0.01 {
 				finishLine(isLast: false)
 			} else {
 				penX += precedingSpaceWidth
@@ -389,34 +391,63 @@ extension LayoutEngine {
 			return true
 		}
 
-		/// The width that has to follow a word group on its line. A space set in
-		/// `white-space: nowrap` is no break opportunity, so the words after it
-		/// belong to the same phrase, up to the first place where that may break.
-		func phraseWidth(after group: Range<Int>) -> Double {
+		/// The width that has to follow the content before token `start` on its
+		/// line: the rest of the phrase it is part of, up to the first place where
+		/// that may break. In `white-space: nowrap` and `pre`, neither a space nor
+		/// the word or box after it is a break opportunity.
+		func phraseWidth(from start: Int) -> Double {
 			var width = 0.0
-			var index = group.upperBound
-			while index < tokens.count, case .space(let style) = tokens[index], !style.whiteSpace.wraps {
-				var next = index + 1
-				while next < tokens.count, case .space(let style) = tokens[next] {
-					if style.whiteSpace.wraps { return width }
-					next += 1
-				}
-				guard let following = Self.wordGroup(in: tokens, from: next) else { return width }
-				let parts = measuredParts(of: following)
-				if firstWordWraps(parts) { return width }
-				width += spaceWidth(style)
-				let cut = WordGroupBreaks(parts, hyphenating: true)
-				if let first = cut.breaks.min() {
-					width += cut.units[..<first].reduce(0) { $0 + $1.width }
-					if let part = cut.hyphenBreaks[first], case .word(let word) = parts[part] {
-						width += addedHyphen(for: word.style).width
+			// A space and a start edge count only with the content after them.
+			var space: ComputedStyle?
+			var startEdges = 0.0
+			func add(_ content: Double) {
+				width += (space.map(spaceWidth) ?? 0) + startEdges + content
+				space = nil
+				startEdges = 0
+			}
+			var index = start
+			while index < tokens.count {
+				if let group = Self.wordGroup(in: tokens, from: index) {
+					let parts = measuredParts(of: group)
+					if firstWordWraps(parts) { return width }
+					let cut = WordGroupBreaks(parts, hyphenating: true)
+					if let first = cut.breaks.min() {
+						add(cut.units[..<first].reduce(0) { $0 + $1.width })
+						if let part = cut.hyphenBreaks[first], case .word(let word) = parts[part] {
+							width += addedHyphen(for: word.style).width
+						}
+						return width
 					}
+					add(parts.reduce(0) { $0 + $1.width })
+					index = group.upperBound
+					continue
+				}
+				switch tokens[index] {
+				case .space(let style):
+					if style.whiteSpace.wraps { return width }
+					space = style
+				case .checkbox(_, let style):
+					if style.whiteSpace.wraps { return width }
+					add(checkboxWidth(style))
+				case .image(let image, let style, _):
+					if style.whiteSpace.wraps { return width }
+					add(replacedBoxMetrics(of: image, style: style, containingWidth: contentWidth).width)
+				case .spacer(let edge):
+					let edgeWidth = edge.width(percentageBasis: contentWidth)
+					if edge.isLeading { startEdges += edgeWidth } else { width += edgeWidth }
+				case .wrapOpportunity:
+					break // What follows decides whether it may start a line.
+				case .block, .forcedBreak, .word:
 					return width
 				}
-				width += parts.reduce(0) { $0 + $1.width }
-				index = following.upperBound
+				index += 1
 			}
 			return width
+		}
+
+		func checkboxWidth(_ style: ComputedStyle) -> Double {
+			(style.margin.left.resolved(percentageBasis: contentWidth) ?? 0) + style.fontSize
+				+ (style.margin.right.resolved(percentageBasis: contentWidth) ?? 0)
 		}
 
 		func measuredParts(of group: Range<Int>) -> [WordGroupPart] {
@@ -446,7 +477,7 @@ extension LayoutEngine {
 			}
 			if mayBreakBefore || mayBreakInside {
 				let space = pendingSpace.map(spaceWidth) ?? 0
-				let trailing = phraseWidth(after: group)
+				let trailing = phraseWidth(from: group.upperBound)
 				if penX + space + parts.reduce(0, { $0 + $1.width }) + trailing > contentWidth + 0.001 {
 					breakWords(parts, mayBreakBefore: mayBreakBefore, trailing: trailing)
 					return
@@ -490,9 +521,8 @@ extension LayoutEngine {
 				pendingSpace = nil
 			case .checkbox(let isChecked, let style):
 				let leadingMargin = style.margin.left.resolved(percentageBasis: contentWidth) ?? 0
-				let trailingMargin = style.margin.right.resolved(percentageBasis: contentWidth) ?? 0
 				placeAtomic(.checkbox(isChecked: isChecked, size: style.fontSize, leadingMargin: leadingMargin),
-				            width: leadingMargin + style.fontSize + trailingMargin, style: style, href: nil, tokenIndex: tokenIndex)
+				            width: checkboxWidth(style), style: style, href: nil, tokenIndex: tokenIndex)
 			case .image(let image, let style, let href):
 				let metrics = replacedBoxMetrics(of: image, style: style, containingWidth: contentWidth)
 				if metrics.width == 0, metrics.height == 0 { continue }
