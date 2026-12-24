@@ -1099,6 +1099,7 @@ private class PrintOperationHelper: NSObject {
 	@MainActor
 	func run(_ operation: NSPrintOperation, outputURL: URL) async throws -> Data {
 		self.outputURL = outputURL
+		defer { Self.endPrint() }
 
 		return try await withCheckedThrowingContinuation { continuation in
 			self.continuation = continuation
@@ -1108,6 +1109,23 @@ private class PrintOperationHelper: NSObject {
 				didRun: #selector(printOperationDidRun(_:success:contextInfo:)),
 				contextInfo: nil
 			)
+		}
+	}
+
+	/// Has WebKit end the print before the web view is used again.
+	///
+	/// WebKit does so from a timer in the main run loop's default mode, some time after the operation
+	/// has finished: late on a busy machine, and not at all while a panel or a menu keeps the loop in
+	/// another mode. A print that starts earlier is taken for a part of the one before. The page gets
+	/// no `beforeprint` for it, on which `prepareTablesForPrinting(in:paperSize:)` relies.
+	///
+	/// Timers fire in the order of their dates, so WebKit's has fired when the one set here has.
+	@MainActor
+	private static func endPrint() {
+		let timer = Timer(timeInterval: 0, repeats: false) { _ in }
+		RunLoop.main.add(timer, forMode: .default)
+		while timer.isValid {
+			RunLoop.main.run(mode: .default, before: .distantPast)
 		}
 	}
 

@@ -222,6 +222,61 @@ extension WebKitIntegrationTests {
 			#expect(head != pages(of: "fill-\(name)", in: document))
 		}
 	}
+
+	/// WebKit announces a print to the page, which is prepared at that moment, only if the print before
+	/// has ended. It ends one from a timer that has to wait while a panel is open or the machine is busy.
+	@Test("Each of many prints in a row is prepared, also while a panel is open", .timeLimit(.minutes(2)))
+	func printsInARowWhileAPanelIsOpen() async throws {
+		let names = ["one", "two", "three"]
+		let css = "@page wide { size: A4 landscape; } .wide { page: wide; } h2 { break-after: avoid; }"
+		let rows = String(repeating: "<tr><td>row</td></tr>", count: 12)
+		let html = chapters(names.map { name in
+			let table = "<div style=\"height: 500px\"></div><table><thead><tr><th>top-\(name)</th></tr></thead><tbody>\(rows)</tbody></table>"
+			return (name, "<h2>head-\(name)</h2><p>\(lines(name))</p><div class=\"wide\">\(table)</div>")
+		}, filler: 890, css: css)
+		func export() async throws -> Data {
+			try await browser(html).exportPaginatedPDFDataWithBlankPages(paperSize: paper, namedPages: WebKitNamedPages(css: css)).data
+		}
+
+		let panel = await OpenPanel()
+		defer { panel.close() }
+		// Six prints of each document, a heading's and a table's in turn, and two documents at once.
+		async let first = export(), second = export()
+		for data in try await [first, second] {
+			let document = try #require(PDFDocument(data: data))
+			for name in names {
+				let head = pages(of: "head-\(name)", in: document)
+				#expect(head.count == 1, "\(name) is on pages \(head)")
+				#expect(head == pages(of: "next-\(name)", in: document), "\(name): the heading was left behind")
+				#expect(pages(of: "top-\(name)", in: document).count == 2, "\(name): the table's second page has no header")
+			}
+		}
+	}
 	#endif
 }
+
+#if os(macOS)
+/// Keeps the main run loop in the mode of a modal panel, without showing one.
+@MainActor
+private final class OpenPanel {
+	private var isOpen = true
+
+	init() async {
+		_ = NSApplication.shared // makes that mode one in which the main queue is served
+		await withCheckedContinuation { continuation in
+			// From a timer, as a panel opens from an event: in a loop within a task no other task runs.
+			RunLoop.main.add(Timer(timeInterval: 0, repeats: false) { _ in
+				MainActor.assumeIsolated {
+					continuation.resume()
+					while self.isOpen { RunLoop.main.run(mode: .modalPanel, before: Date(timeIntervalSinceNow: 0.1)) }
+				}
+			}, forMode: .default)
+		}
+	}
+
+	func close() {
+		isOpen = false
+	}
+}
+#endif
 #endif
