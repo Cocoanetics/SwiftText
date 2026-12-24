@@ -1,0 +1,227 @@
+//  WebKitKeepWithNextTests.swift
+//  SwiftTextHTMLTests
+//
+//  WebKit's paginator parses `break-after: avoid` but does not act on it, so the
+//  print preparation does (see `PrintKeepWithNext`). Every box here has its height
+//  in CSS pixels, of which an A4 page with 2 cm margins holds 971: where things
+//  land does not depend on the runner's fonts.
+
+#if os(macOS) || os(iOS)
+import Foundation
+import PDFKit
+import Testing
+@testable import SwiftTextHTML
+
+private let paper = CGSize(width: 595.28, height: 841.89)
+
+extension WebKitIntegrationTests {
+	/// Each case starts a page, on which `filler` pixels leave room for the heading
+	/// but not for the start of what follows it.
+	private func chapters(_ cases: [(name: String, body: String)], filler: Int, css: String = "h2, h3, .label { break-after: avoid; }") -> String {
+		let body = cases.map { "<div class=\"filler\">fill-\($0.name)</div>\($0.body)" }.joined(separator: "\n")
+		return """
+		<html><head><style>
+		@page { size: A4; margin: 2cm; }
+		body { margin: 0; font: 16px/20px sans-serif; }
+		h2, h3, .label { margin: 20px 0 10px; font-size: 20px; line-height: 20px; }
+		p, li, pre { margin: 0; orphans: 2; widows: 2; }
+		ul, table, pre, figure { margin: 0; }
+		table { border-collapse: collapse; }
+		th, td { height: 24px; padding: 0 8px; }
+		.filler { height: \(filler)px; break-before: page; }
+		\(css)
+		</style></head><body>\(body)</body></html>
+		"""
+	}
+
+	private func lines(_ name: String) -> String {
+		"next-\(name)<br>two<br>three<br>four<br>five<br>six"
+	}
+
+	/// The zero-based pages that show `text`.
+	private func pages(of text: String, in document: PDFDocument) -> [Int] {
+		(0 ..< document.pageCount).filter { document.page(at: $0)?.string?.contains(text) == true }
+	}
+
+	private var headingCases: [(name: String, body: String)] {
+		[
+			("paragraph", "<h2>head-paragraph</h2><p>\(lines("paragraph"))</p>"),
+			("run", "<h2>head-run</h2><h3>sub-run</h3><p>\(lines("run"))</p>"),
+			("label", "<p class=\"label\">head-label</p><p>\(lines("label"))</p>"),
+			("list", "<h2>head-list</h2><ul><li>\(lines("list"))</li><li>second</li></ul>"),
+			("table", "<h2>head-table</h2><table><thead><tr><th>top-table</th></tr></thead><tbody>"
+				+ "<tr><td>next-table</td></tr>" + String(repeating: "<tr><td>row</td></tr>", count: 6) + "</tbody></table>"),
+			("figure", "<h2>head-figure</h2><figure style=\"break-inside: avoid\"><div style=\"height: 100px\"></div><figcaption>next-figure</figcaption></figure>"),
+			("image", "<h2>head-image</h2><p><svg width=\"200\" height=\"100\"><text y=\"60\">next-image</text></svg></p>"),
+			("code", "<h2>head-code</h2><pre style=\"break-inside: avoid\">next-code\ntwo\nthree\nfour\nfive</pre>"),
+			("section", "<section style=\"border-top: 2px solid\"><h2>head-section</h2><p>\(lines("section"))</p></section>"),
+			("header", "<header><h2>head-header</h2></header><div><p>\(lines("header"))</p></div>")
+		]
+	}
+
+	@Test("A heading at the foot of a page moves on with what follows it", .timeLimit(.minutes(2)),
+	      arguments: ["break-after: avoid", "page-break-after: avoid"])
+	func headingsStayWithWhatFollows(rule: String) async throws {
+		let document = try await paginate(chapters(headingCases, filler: 890, css: "h2, h3, .label { \(rule); }"))
+		for (name, _) in headingCases {
+			let head = pages(of: "head-\(name)", in: document), next = pages(of: "next-\(name)", in: document)
+			#expect(head.count == 1, "\(name): the heading is on pages \(head)")
+			#expect(head == next, "\(name): the heading is on page \(head), what follows it on \(next)")
+			#expect(head != pages(of: "fill-\(name)", in: document), "\(name): the fixture no longer reaches the foot of the page")
+		}
+		#expect(pages(of: "sub-run", in: document) == pages(of: "head-run", in: document))
+		#expect(pages(of: "top-table", in: document) == pages(of: "head-table", in: document))
+		#expect(document.pageCount == headingCases.count * 2)
+	}
+
+	/// The boxes that hold a heading and its text together take up no room.
+	@Test("Where everything fits, break-after: avoid moves nothing", .timeLimit(.minutes(2)))
+	func keptHeadingsStayInPlace() async throws {
+		let cases = headingCases + [
+			("float", "<div style=\"float: right; height: 90px\">side</div><h2 style=\"clear: both\">head-float</h2><p>text</p>"),
+			("negative", "<p style=\"margin-bottom: 30px\">text</p><h2 style=\"margin-top: -5px\">head-negative</h2><p>text</p>"),
+			("sibling", "<hr><h2 class=\"tight\">head-sibling</h2><p>text</p><p>text</p><h3>sub-sibling</h3>loose text")
+		]
+		func layout(_ rule: String) async throws -> [[(text: String, top: CGFloat)]] {
+			let css = "h2, h3, .label { break-after: \(rule); line-height: 16px; } hr + h2 { margin-top: 0; } p + h3 { margin-top: 35px; }"
+			let document = try await paginate(chapters(cases, filler: 300, css: css))
+			return (0 ..< document.pageCount).map { index in
+				guard let page = document.page(at: index), let all = page.selection(for: page.bounds(for: .mediaBox)) else { return [] }
+				return all.selectionsByLine().map { ($0.string ?? "", $0.bounds(for: page).maxY) }
+			}
+		}
+		let kept = try await layout("avoid"), free = try await layout("auto")
+		#expect(kept.count == cases.count)
+		#expect(kept.map { $0.map(\.text) } == free.map { $0.map(\.text) })
+		for (keptPage, freePage) in zip(kept, free) {
+			for (keptLine, freeLine) in zip(keptPage, freePage) {
+				#expect(abs(keptLine.top - freeLine.top) < 0.2, "\(keptLine.text) moved from \(freeLine.top) to \(keptLine.top)")
+			}
+		}
+	}
+
+	/// WebKit cuts the page at the top edge of the box it moves. Where a tight line height lets the
+	/// letters rise above their line, they used to be drawn at the foot of the page before as well.
+	@Test("A heading that moves is drawn once, below the page's top margin", .timeLimit(.minutes(2)))
+	func movedHeadingIsDrawnOnce() async throws {
+		let cases = [
+			("bare", "<h2>head-bare</h2><p>\(lines("bare"))</p>"),
+			("boxed", "<section style=\"break-inside: avoid\"><h2>head-boxed</h2><p>\(lines("boxed"))</p></section>"),
+			("run", "<h2>head-run</h2><h3>sub-run</h3><p>\(lines("run"))</p>")
+		]
+		let css = "h2, h3 { break-after: avoid; break-inside: avoid; } h2 { font-size: 40px; line-height: 28px; }"
+		// Just above the foot of the page, and so close to it that the heading itself does not fit.
+		for filler in [890, 940] {
+			let document = try await paginate(chapters(cases, filler: filler, css: css))
+			for (name, _) in cases {
+				let head = pages(of: "head-\(name)", in: document)
+				#expect(head.count == 1, "\(name) at \(filler): drawn on pages \(head)")
+				#expect(head == pages(of: "next-\(name)", in: document))
+				guard let index = head.first, let page = document.page(at: index), let found = document.findString("head-\(name)", withOptions: []).first else { continue }
+				let top = page.bounds(for: .mediaBox).height - 2 / 2.54 * 72
+				#expect(found.bounds(for: page).maxY < top + 0.5, "\(name) at \(filler): starts above the page's content")
+				#expect(found.bounds(for: page).maxY > top - 12, "\(name) at \(filler): leaves a gap at the top of the page")
+			}
+		}
+	}
+
+	@Test("Where a heading cannot stay with what follows, nothing is lost and no page is blank", .timeLimit(.minutes(2)))
+	func headingsThatCannotStay() async throws {
+		let code = (1 ... 60).map { $0 == 1 ? "next-code" : "code" }.joined(separator: "\n")
+		let labels = (1 ... 60).map { "<p class=\"label\">label-\($0).</p>" }.joined()
+		let cases = [
+			// A page holds the figure or the heading above it, not both: the heading keeps its place.
+			("figure", "<h2>head-figure</h2><figure style=\"break-inside: avoid; height: 940px\">next-figure</figure>"),
+			// Code longer than a page is divided whatever its rule says, so its first lines keep the heading.
+			("code", "<h2>head-code</h2><pre style=\"break-inside: avoid\">\(code)</pre>"),
+			// A run longer than a page has to end one; its last blocks still stay with the text.
+			("labels", "\(labels)<p>\(lines("labels"))</p>"),
+			("break", "<h2>head-break</h2><p style=\"break-before: page\">next-break</p>"),
+			("end", "<h2>head-end</h2>")
+		]
+		let document = try await paginate(chapters(cases, filler: 890))
+		func first(_ text: String) throws -> Int {
+			let found = pages(of: text, in: document)
+			#expect(found.count == 1, "\(text) is on pages \(found)")
+			return try #require(found.first)
+		}
+		#expect(try first("head-figure") == first("fill-figure"))
+		#expect(try first("next-figure") == first("fill-figure") + 1)
+		#expect(try first("head-code") == first("next-code"))
+		#expect(try first("head-code") == first("fill-code") + 1)
+		for label in 1 ... 60 { _ = try first("label-\(label).") }
+		#expect(try first("label-60.") == first("next-labels"))
+		#expect(try first("head-break") == first("fill-break"))
+		#expect(try first("next-break") == first("fill-break") + 1)
+		#expect(try first("head-end") == first("fill-end"))
+		#expect(try first("head-end") == document.pageCount - 1)
+		for index in 0 ..< document.pageCount {
+			#expect(document.page(at: index)?.string?.isEmpty == false, "page \(index + 1) is blank")
+		}
+	}
+
+	/// A table longer than a page starts on a new one when WebKit's offset for it is uncertain.
+	/// Its heading goes with it, unless that opens a page itself.
+	@Test("A long table beyond page one keeps its heading", .timeLimit(.minutes(2)), arguments: ["auto", "page"])
+	func longTableKeepsItsHeading(breakBefore: String) async throws {
+		let rows = (1 ... 60).map { "<tr><td>row-\($0).</td></tr>" }.joined()
+		let body = "<h2 style=\"break-before: \(breakBefore)\">head-long</h2><h3>sub-long</h3><table><thead><tr><th>top-long</th></tr></thead><tbody>\(rows)</tbody></table>"
+		let css = "h2, h3 { break-after: avoid; break-inside: avoid; }"
+		let document = try await paginate(chapters([("first", "<p>text</p>"), ("long", body)], filler: 500, css: css))
+		let head = try #require(pages(of: "head-long", in: document).first)
+		#expect(pages(of: "head-long", in: document).count == 1)
+		#expect(pages(of: "sub-long", in: document) == [head])
+		#expect(pages(of: "row-1.", in: document) == [head], "the heading was left behind")
+		#expect(pages(of: "row-20.", in: document) == [head], "the table's first page is mostly empty")
+		for row in 1 ... 60 { #expect(pages(of: "row-\(row).", in: document).count == 1, "row \(row) is lost or repeated") }
+		for index in head ..< document.pageCount {
+			#expect(document.page(at: index)?.string?.contains("top-long") == true, "page \(index + 1) has no table header")
+		}
+	}
+
+	/// The boxes laid for one print are taken out before the next.
+	@Test("A second export of a document breaks at the same places", .timeLimit(.minutes(2)))
+	func repeatedExport() async throws {
+		let rows = (1 ... 60).map { "<tr><td>row-\($0).</td></tr>" }.joined()
+		let long = "<h2>head-long</h2><table><thead><tr><th>top-long</th></tr></thead><tbody>\(rows)</tbody></table>"
+		let browser = self.browser(chapters(headingCases + [("long", long)], filler: 890, css: "h2, h3, .label { break-after: avoid; break-inside: avoid; }"))
+		var exports: [[String]] = []
+		for _ in 0 ..< 2 {
+			let document = try #require(PDFDocument(data: try await browser.exportPaginatedPDFData(paperSize: paper)))
+			exports.append((0 ..< document.pageCount).map { document.page(at: $0)?.string ?? "" })
+			#expect(pages(of: "head-long", in: document) == pages(of: "row-1.", in: document))
+		}
+		#expect(exports[0] == exports[1])
+	}
+
+	private func browser(_ html: String) -> WebKitBrowser {
+		let browser = WebKitBrowser(htmlString: html)
+		browser.timeout = 30
+		browser.frameSize = paper
+		browser.preserveFrameHeight = true
+		return browser
+	}
+
+	#if os(macOS)
+	/// Each run of named pages is printed on its own from the same document.
+	@Test("Headings stay with their text in every run of named pages", .timeLimit(.minutes(2)))
+	func headingsStayInNamedPageRuns() async throws {
+		let css = "@page wide { size: A4 landscape; } .wide { page: wide; } h2 { break-after: avoid; }"
+		let html = chapters([
+			("one", "<h2>head-one</h2><p>\(lines("one"))</p><div class=\"wide\"><p>wide-text</p></div>"),
+			("two", "<h2>head-two</h2><p>\(lines("two"))</p>")
+		], filler: 890, css: css)
+		let browser = self.browser(html)
+		let printed = try await browser.exportPaginatedPDFDataWithBlankPages(paperSize: paper, namedPages: WebKitNamedPages(css: css))
+		let document = try #require(PDFDocument(data: printed.data))
+		#expect(pages(of: "wide-text", in: document).count == 1)
+		for name in ["one", "two"] {
+			let head = pages(of: "head-\(name)", in: document)
+			#expect(head.count == 1, "\(name) is on pages \(head)")
+			#expect(head == pages(of: "next-\(name)", in: document))
+			#expect(head != pages(of: "fill-\(name)", in: document))
+		}
+	}
+	#endif
+}
+#endif

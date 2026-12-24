@@ -677,10 +677,11 @@ private let footnotePageCSS = """
 /// child blocks (list items, quoted paragraphs) or at the last word break that
 /// still fits (keeping two lines on either side), and a table between its rows
 /// under a repeated header, so each part takes the notes of the references it
-/// holds. A heading that would end a page moves to the next
-/// one with the text that follows it, and notes too long for the page are split
-/// and continued at the foot of the next. A block that cannot be split and is
-/// taller than a page still flows over the page break with its notes after it.
+/// holds. Headings, and other blocks with `break-after: avoid`, that would end a
+/// page move to the next one with what follows them, and notes too long for the
+/// page are split and continued at the foot of the next. A block that cannot be
+/// split and is taller than a page still flows over the page break with its notes
+/// after it.
 private func footnotePageScript(printableWidth: Double, printableHeight: Double) -> String {
 	"""
 	<script>
@@ -746,7 +747,7 @@ function paginate(pageHeight) {
     var holder = document.createElement('div');
     blocks.forEach(function (b) { holder.appendChild(b); });
     var placed = {}, carry = [], stack = [];
-    var body, area, parent, count = 0, last = null, lastNotes = [], lastPage = null;
+    var body, area, parent, onPage = [], lastPage = null;
     function fits() { return body.offsetHeight + area.offsetHeight <= pageHeight; }
     function notesFor(block) {
         var found = [];
@@ -767,7 +768,10 @@ function paginate(pageHeight) {
         return found;
     }
     function unplace(found) { found.forEach(function (n) { n.remove(); placed[n.id] = false; }); }
-    function commit(node, found) { last = node; lastNotes = found; count++; }
+    function commit(node, found) { onPage.push({ node: node, notes: found }); }
+    function staysWithNext(block) {
+        return /^H[1-6]$/.test(block.node.tagName) || /avoid/.test(getComputedStyle(block.node).getPropertyValue('break-after'));
+    }
     // The part of a split block that starts a page: no top margin, no second marker.
     function continuation(el) {
         el.removeAttribute('id');
@@ -778,12 +782,18 @@ function paginate(pageHeight) {
     }
     function newPage(keepWithNext) {
         var levels = body ? [body].concat(stack.map(function (s) { return s.shell; })) : [];
-        var moving = null, level = -1;
-        // A heading must not end a page: it moves on with the text that follows it.
-        if (keepWithNext && last && count > 1 && /^H[1-6]$/.test(last.tagName)) {
-            level = levels.indexOf(last.parentNode);
-            if (level >= 0) { moving = last; unplace(lastNotes); moving.remove(); }
+        var moving = [], first = onPage.length;
+        // Headings must not end a page: they move on with the text that follows them,
+        // unless there is nothing else on the page.
+        if (keepWithNext) {
+            while (first > 0 && staysWithNext(onPage[first - 1]) && levels.indexOf(onPage[first - 1].node.parentNode) >= 0) first--;
+            if (first > 0) moving = onPage.slice(first);
         }
+        moving.forEach(function (block) {
+            block.level = levels.indexOf(block.node.parentNode);
+            unplace(block.notes);
+            block.node.remove();
+        });
         for (var i = levels.length - 1; i > 0; i--) if (!levels[i].firstChild) levels[i].remove();
         var page = document.createElement('div');
         page.className = 'fn-page';
@@ -806,11 +816,11 @@ function paginate(pageHeight) {
             parent = s.shell;
             levels.push(parent);
         });
-        count = 0; last = null; lastNotes = [];
-        if (moving) {
-            levels[level].insertBefore(moving, levels[level + 1] || null);
-            commit(moving, addNotes(moving));
-        }
+        onPage = [];
+        moving.forEach(function (block) {
+            levels[block.level].insertBefore(block.node, levels[block.level + 1] || null);
+            commit(block.node, addNotes(block.node));
+        });
     }
     // The child blocks of a container, or null when it holds text or inline content.
     function blockChildren(node) {
@@ -862,7 +872,7 @@ function paginate(pageHeight) {
         while (!fits() && area.lastChild) moved.unshift(area.removeChild(area.lastChild));
         if (!fits()) { moved.forEach(function (n) { area.appendChild(n); }); return; }
         if (!moved.length) return;
-        lastNotes = [];
+        onPage.forEach(function (block) { block.notes = []; });
         var note = moved[0], points = wordBreaks(note), best = -1, low = 0, high = points.length - 1;
         while (low <= high) {
             var mid = (low + high) >> 1, head = cut(note, points[mid], true);
@@ -915,7 +925,7 @@ function paginate(pageHeight) {
         parent.appendChild(head);
         commit(head, addNotes(head));
         if (forced) spill();
-        newPage(true);
+        newPage(false);
         place(tail);
         return true;
     }
@@ -989,7 +999,7 @@ function paginate(pageHeight) {
         var first = part(0, best);
         parent.appendChild(first);
         commit(first, addNotes(first));
-        newPage(true);
+        newPage(false);
         place(part(best, rows.length));
         return true;
     }
@@ -998,7 +1008,7 @@ function paginate(pageHeight) {
         parent.appendChild(node);
         var found = addNotes(node);
         if (fits()) { commit(node, found); return; }
-        var empty = count === 0, style = getComputedStyle(node);
+        var empty = onPage.length === 0, style = getComputedStyle(node);
         // List items carry break-inside: avoid in the base sheet; with notes at the
         // foot that would leave the page short, so they split like paragraphs.
         var avoid = node.tagName !== 'LI'
@@ -1029,9 +1039,9 @@ function paginate(pageHeight) {
             return;
         }
         if (node.tagName === 'TABLE' && splitTable(node, empty)) return;
-        // Under a lone heading the first lines go on this page even when their notes
-        // must be split: on a new page the heading would stand alone.
-        if (splittable && split(node, empty || (count === 1 && /^H[1-6]$/.test(last.tagName)))) return;
+        // Under headings alone the first lines go on this page even when their notes
+        // must be split: on a new page the headings would stand alone.
+        if (splittable && split(node, onPage.every(staysWithNext))) return;
         if (!empty) { newPage(true); place(node); return; }
         parent.appendChild(node);
         commit(node, addNotes(node));
@@ -1041,7 +1051,7 @@ function paginate(pageHeight) {
     blocks.forEach(function (block, index) {
         block.style.breakBefore = 'auto';
         block.style.pageBreakBefore = 'auto';
-        if (breaksBefore[index] && count) newPage(false);
+        if (breaksBefore[index] && onPage.length) newPage(false);
         place(block);
         if (breaksAfter[index] && index < blocks.length - 1) newPage(false);
     });

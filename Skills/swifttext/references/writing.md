@@ -75,6 +75,8 @@ with `swifttext pages report.pages -m` gives the Markdown again.
 ### PDF engines
 
 `--engine webkit` (macOS only, and the default there) supports full CSS.
+Headings stay with the text below them in both engines; `break-after: avoid` in
+`--css` does the same for other short blocks, such as a label over a paragraph.
 `--engine swift` needs no WebKit and is the only engine on Linux and Windows;
 with it, `--font file.ttf` replaces the default fonts.
 

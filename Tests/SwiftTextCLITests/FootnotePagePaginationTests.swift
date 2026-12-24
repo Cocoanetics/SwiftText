@@ -33,7 +33,7 @@ struct FootnotePagePaginationTests {
 	}
 
 	private func document(_ markdown: String) async throws -> PDFDocument {
-		let html = markdownToHTML(markdown, paper: .a4, landscape: false, pageBreakBefore: .h1, footnotes: .page)
+		let html = markdownToHTML(markdown, paper: .a4, landscape: false, passThroughRawHTML: true, pageBreakBefore: .h1, footnotes: .page)
 		let browser = WebKitBrowser(htmlString: html)
 		browser.timeout = 30
 		browser.frameSize = a4
@@ -138,6 +138,28 @@ struct FootnotePagePaginationTests {
 		#expect(positions.count >= 2, "the fixture no longer straddles a page")
 		let spread = (positions.max() ?? 0) - (positions.min() ?? 0)
 		#expect(spread < 1, "the header moved between the parts: \(positions)")
+	}
+
+	/// Two headings and a label over a paragraph, at heights that carry them across the foot of the page.
+	@Test("a run of headings never ends a page", .timeLimit(.minutes(1)))
+	func headingRunStaysWithItsText() async throws {
+		let heights = Array(stride(from: 600, through: 800, by: 20))
+		let text = String(repeating: "Lorem ipsum dolor sit amet, consetetur sadipscing elitr, sed diam nonumy eirmod tempor. ", count: 4)
+		var lines: [String] = []
+		for height in heights {
+			lines += ["# Kapitel \(height)", "", "<div style=\"height: \(height)px\">fill-\(height)</div>", "", "## head-\(height)", "", "### sub-\(height)", "",
+			          "<p style=\"break-after: avoid\">label-\(height)</p>", "", "next-\(height).[^\(height)] \(text)", ""]
+		}
+		for height in heights { lines += ["[^\(height)]: note-\(height)", ""] }
+		let pages = try await pages(lines.joined(separator: "\n"))
+		var moved = 0
+		for height in heights {
+			let run = ["head", "sub", "label", "next", "note"].map { word in pages.indices.filter { pages[$0].contains("\(word)-\(height)") } }
+			#expect(run.allSatisfy { $0.count == 1 }, "\(height): lost or repeated, pages \(run)")
+			#expect(Set(run).count == 1, "\(height): the headings, the label, the text and its note are on pages \(run)")
+			if run[0] != pages.indices.filter({ pages[$0].contains("fill-\(height)") }) { moved += 1 }
+		}
+		#expect((1 ..< heights.count).contains(moved), "the fixture no longer straddles the foot of the page")
 	}
 
 	@Test("a note longer than a page continues at the foot of the next", .timeLimit(.minutes(1)))

@@ -111,6 +111,13 @@ metrics — no embedding needed.
   A margin next to a break goes with it: one that reaches past the page adds no
   page of its own, and the page after an unforced break opens with its first
   box, not with the margin above that box.
+  WebKit itself ignores `break-after: avoid`, so the WebKit engine prepares the
+  page for it before printing (`PrintKeepWithNext`): a heading, or a run of
+  them, moves to the next page with the start of what follows, i.e. the first
+  lines of text, the first list item, a table's header and first row, or all of
+  a figure. Two limits remain there: `break-before: avoid` has no effect, and
+  neither has `break-after: avoid` on a paragraph long enough to be divided
+  itself, or inside columns, flex and grid containers and table cells.
 - `@page { size; margin }`, plus CSS Paged Media margin boxes: `@top-left/
   -center/-right` and `@bottom-left/-center/-right` for running headers/
   footers, with `content` as a literal string or `counter(page)`/

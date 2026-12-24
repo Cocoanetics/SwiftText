@@ -18,7 +18,7 @@ struct WebKitIntegrationTests {
 	private let a4 = CGSize(width: 595.28, height: 841.89)
 	private static var isWarmedUp = false
 
-	private func paginate(_ html: String) async throws -> PDFDocument {
+	func paginate(_ html: String) async throws -> PDFDocument {
 		// The first web view of the run pays for launching the web content
 		// process. Spend that on a trivial page rather than on a test's fixture.
 		if !Self.isWarmedUp {
