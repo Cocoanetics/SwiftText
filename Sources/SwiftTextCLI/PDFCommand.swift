@@ -732,7 +732,35 @@ function printTracking() {
 function paginate(pageHeight) {
     var notes = {};
     document.querySelectorAll('.footnote-definition').forEach(function (n) { notes[n.id] = n; n.remove(); });
-    var blocks = Array.from(document.body.children).filter(function (e) { return e.tagName !== 'SCRIPT'; });
+    // The blocks of the body. Text directly in it, such as the rest of a raw block after
+    // its closing tag, is in no element and would stay behind in front of the pages. CSS
+    // puts such text and the inline elements around it in an anonymous block; here it
+    // gets a real one.
+    var blocks = [], texts = [], run = [];
+    function endRun() {
+        if (run.some(function (n) { return n.nodeType === 3 && /[^ \\t\\r\\n\\f]/.test(n.data); })) {
+            var block = document.createElement('swifttext-text');
+            block.style.cssText = 'all: unset; display: block';
+            blocks.push(block);
+            texts.push({ block: block, nodes: run });
+        } else {
+            // A picture or a line break between two blocks, say: each is a block of its own.
+            run.forEach(function (n) { if (n.nodeType === 1) blocks.push(n); });
+        }
+        run = [];
+    }
+    document.body.childNodes.forEach(function (node) {
+        if (node.tagName === 'SCRIPT') return;
+        var style = node.nodeType === 1 ? getComputedStyle(node) : null;
+        // What floats, is positioned or is not shown does not end a line either.
+        if (!style || /^(inline|ruby|math|none)/.test(style.display) || style.cssFloat !== 'none' || /^(absolute|fixed)$/.test(style.position)) {
+            run.push(node);
+        } else {
+            endRun();
+            blocks.push(node);
+        }
+    });
+    endRun();
     // Read the break rules while the blocks are still attached to the document.
     var breaksBefore = blocks.map(function (b) {
         var style = getComputedStyle(b);
@@ -744,6 +772,8 @@ function paginate(pageHeight) {
         return /^(page|always|left|right)$/.test(style.getPropertyValue('break-after'))
             || style.getPropertyValue('page-break-after') === 'always';
     });
+    // Not before those rules are read: unlike its text, the block counts for `:first-child`.
+    texts.forEach(function (text) { text.nodes.forEach(function (n) { text.block.appendChild(n); }); });
     var holder = document.createElement('div');
     blocks.forEach(function (b) { holder.appendChild(b); });
     var placed = {}, carry = [], stack = [];
