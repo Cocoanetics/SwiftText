@@ -12,6 +12,7 @@ enum PrintKeepWithNext {
 
 	/// Backslashes are doubled for the Swift literal.
 	static let script = """
+	\(PrintKeepSelectors.script)
 	// WebKit's print paginator parses `break-after: avoid` but never acts on it, so
 	// a heading that just fits at the foot of a page is left there alone. It does
 	// honour `break-inside: avoid`. Each run of blocks that must not end a page
@@ -28,6 +29,7 @@ enum PrintKeepWithNext {
 	function keepWithNext(pageHeight) {
 		const body = document.body, tables = new Map();
 		if (!body) return tables;
+		protectKeepSelectors();
 		const avoids = value => /^avoid(-page)?$/.test(value);
 		const forces = value => /^(page|always|left|right|recto|verso)$/.test(value);
 		const top = element => element.getBoundingClientRect().top;
@@ -89,11 +91,33 @@ enum PrintKeepWithNext {
 		// The lines of the inline content from a node on, and the block below them.
 		function linesFrom(first) {
 			let last = first;
-			while (last.nextSibling && (last.nextSibling.nodeType !== Node.ELEMENT_NODE || isInline(last.nextSibling))) last = last.nextSibling;
+			while (last.nextSibling) {
+				const next = last.nextSibling;
+				if (next.nodeType === Node.ELEMENT_NODE && inFlow(next) && !isInline(next)) break;
+				last = next;
+			}
 			const lines = [];
 			range.setStartBefore(first);
 			range.setEndAfter(last);
-			for (const rect of Array.from(range.getClientRects())) {
+			// Measure only in-flow inline boxes: a float's rectangle is not a line.
+			const rects = [];
+			function collect(node) {
+				if (node.nodeType === Node.TEXT_NODE) {
+					range.selectNodeContents(node);
+					rects.push(...range.getClientRects());
+				} else if (node.nodeType === Node.ELEMENT_NODE && inFlow(node)) {
+					if (/^(inline-block|inline-flex|inline-grid|inline-table)$/.test(getComputedStyle(node).display)) {
+						rects.push(node.getBoundingClientRect());
+					} else {
+						for (const child of node.childNodes) collect(child);
+					}
+				}
+			}
+			for (let node = first; node; node = node.nextSibling) {
+				collect(node);
+				if (node === last) break;
+			}
+			for (const rect of rects) {
 				if (rect.width <= 0 || rect.height <= 0) continue;
 				// A raised or lowered box belongs to the line its middle is in.
 				const line = lines.find(line => (rect.top + rect.bottom) / 2 < line.bottom);
@@ -210,9 +234,9 @@ enum PrintKeepWithNext {
 		}
 		starts.sort((a, b) => a === b ? 0 : (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
 
-		const boxes = [], kept = new Set();
+		const boxes = [], kept = new Set(), anchors = new Set();
 		for (const start of starts) {
-			if (kept.has(start)) continue;
+			if (kept.has(start) || Array.from(kept).some(block => block.contains(start))) continue;
 			const run = runFrom(start);
 			for (const block of run.blocks) kept.add(block);
 			const table = run.next && run.next.tagName === 'TABLE' ? run.next : null;
@@ -229,10 +253,11 @@ enum PrintKeepWithNext {
 			for (const edge of [run.reach, run.end]) {
 				for (const block of run.blocks) {
 					const anchor = box ? null : opening(block);
-					if (anchor) box = boxOver(block, anchor, edge);
+					if (anchor && !anchors.has(anchor)) box = boxOver(block, anchor, edge);
 				}
 				if (!box) continue;
 				if (table && edge === run.reach) tables.set(table, { box, height: top(table) - box.start });
+				anchors.add(box.anchor);
 				boxes.push(box);
 				break;
 			}

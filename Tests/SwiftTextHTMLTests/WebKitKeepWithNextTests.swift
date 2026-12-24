@@ -74,16 +74,84 @@ extension WebKitIntegrationTests {
 		#expect(document.pageCount == headingCases.count * 2)
 	}
 
+	@Test("Out-of-flow content within the first lines does not interrupt print preparation", .timeLimit(.minutes(2)))
+	func inlineFlowInterruptions() async throws {
+		let interruptions = [
+			"<span style=\"float: right\">aside</span>",
+			"<span style=\"display: none\">hidden</span>",
+			"<span style=\"position: absolute\">aside</span>",
+			"<style>.unused { color: red }</style>",
+			"<script>void 0;</script>"
+		]
+		var cases: [(name: String, body: String)] = []
+		for (index, interruption) in interruptions.enumerated() {
+			for inline in [false, true] {
+				let name = "flow-\(index)-\(inline)"
+				let text = inline ? "<em>next-\(name)</em>" : "next-\(name)"
+				cases.append((name, "<h2>head-\(name)</h2><p>Text\(interruption) \(text)<br>two<br>three<br>four<br>five<br>six</p>"))
+			}
+		}
+		let rows = String(repeating: "<tr><td>row</td></tr>", count: 60)
+		cases.append(("table", "<table><thead><tr><th>repeated-header</th></tr></thead><tbody>\(rows)</tbody></table>"))
+		let document = try await paginate(chapters(cases, filler: 890))
+		for (name, _) in cases.dropLast() {
+			let head = pages(of: "head-\(name)", in: document)
+			#expect(head.count == 1)
+			#expect(head == pages(of: "next-\(name)", in: document))
+			#expect(head != pages(of: "fill-\(name)", in: document))
+		}
+		#expect(pages(of: "repeated-header", in: document).count >= 2)
+	}
+
+	@Test("Print boxes preserve adjacent and positional selectors", .timeLimit(.minutes(2)))
+	func keepBoxesPreserveSelectors() async throws {
+		let css = """
+		h2 { break-before: page; break-after: avoid; }
+		.kicker { break-before: page; }
+		.kicker + h2 { break-before: auto; font-size: 24px; }
+		section:nth-child(even) { font-size: 26px; }
+		hr + h3 { font-size: 28px; border-top: 0; }
+		"""
+		let body = "<p class=\"kicker\">kicker-text</p><h2>head-selectors</h2><p>next-selectors</p>"
+			+ "<section>even-text</section><hr><h3>adjacent-text</h3><p>last-text</p>"
+		let html = chapters([("selectors", body)], filler: 300, css: css)
+		let browser = self.browser(html)
+		let webView = try await browser.loadedWebView()
+		let script = """
+		(function() {
+			\(PrintKeepWithNext.script)
+			function rectZoomFactor() { return 1; }
+			const selectors = ['h2', 'section', 'h3'];
+			const read = () => selectors.map(selector => {
+				const style = getComputedStyle(document.querySelector(selector));
+				return [style.breakBefore, style.fontSize, style.borderTopWidth];
+			});
+			const before = JSON.stringify(read());
+			keepWithNext(971);
+			const during = JSON.stringify(read());
+			const count = document.querySelectorAll('swifttext-keep').length;
+			window.dispatchEvent(new Event('afterprint'));
+			return before === during && count > 0 && !document.querySelector('[data-swift-text-keep-selectors]');
+		})();
+		"""
+		let preserved = try await webView.evaluateJavaScript(script) as? Bool
+		#expect(preserved == true)
+		let document = try #require(PDFDocument(data: try await browser.exportPaginatedPDFData(paperSize: paper)))
+		#expect(pages(of: "kicker-text", in: document) == pages(of: "head-selectors", in: document))
+	}
+
 	/// The boxes that hold a heading and its text together take up no room.
 	@Test("Where everything fits, break-after: avoid moves nothing", .timeLimit(.minutes(2)))
 	func keptHeadingsStayInPlace() async throws {
 		let cases = headingCases + [
+			("wrapper", "<p>above-wrapper</p><header><h2>head-wrapper</h2><p>subtitle-wrapper</p></header><p>next-wrapper</p>"),
 			("float", "<div style=\"float: right; height: 90px\">side</div><h2 style=\"clear: both\">head-float</h2><p>text</p>"),
 			("negative", "<p style=\"margin-bottom: 30px\">text</p><h2 style=\"margin-top: -5px\">head-negative</h2><p>text</p>"),
 			("sibling", "<hr><h2 class=\"tight\">head-sibling</h2><p>text</p><p>text</p><h3>sub-sibling</h3>loose text")
 		]
 		func layout(_ rule: String) async throws -> [[(text: String, top: CGFloat)]] {
-			let css = "h2, h3, .label { break-after: \(rule); line-height: 16px; } hr + h2 { margin-top: 0; } p + h3 { margin-top: 35px; }"
+			let css = "header, h2, h3, .label { break-after: \(rule); break-inside: avoid; line-height: 16px; }"
+				+ "p, header { margin: 1em 0; } header h2 { margin: 0; } hr + h2 { margin-top: 0; } p + h3 { margin-top: 35px; }"
 			let document = try await paginate(chapters(cases, filler: 300, css: css))
 			return (0 ..< document.pageCount).map { index in
 				guard let page = document.page(at: index), let all = page.selection(for: page.bounds(for: .mediaBox)) else { return [] }
