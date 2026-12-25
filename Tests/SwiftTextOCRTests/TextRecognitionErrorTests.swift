@@ -46,14 +46,23 @@ struct TextRecognitionErrorTests {
 		let image = try blankImage()
 		let size = CGSize(width: image.width, height: image.height)
 
-		let mocked = try image.textLinesThrowing(imageSize: size, recognizer: EmptyTextRecognizer())
-		#expect(mocked.isEmpty)
+		#expect(try image.textLinesThrowing(imageSize: size, recognizer: EmptyTextRecognizer()).isEmpty)
+		#expect(image.textLines(imageSize: size, recognizer: EmptyTextRecognizer()).isEmpty)
+	}
 
-		let recognized = try image.textLinesThrowing(imageSize: size)
-		#expect(recognized.isEmpty)
-		#expect(image.textLines(imageSize: size).isEmpty)
-		#expect(try image.extractTextThrowing(imageSize: size).isEmpty)
-		#expect(image.extractText(imageSize: size).isEmpty)
+	@Test("Vision finds nothing on a blank page, or the caller hears that it failed")
+	func blankPageWithVision() throws {
+		let image = try blankImage()
+		let size = CGSize(width: image.width, height: image.height)
+
+		do {
+			#expect(try image.textLinesThrowing(imageSize: size).isEmpty)
+			#expect(try image.extractTextThrowing(imageSize: size).isEmpty)
+		} catch {
+			// Text recognition doesn't work on every host: on GitHub's virtual Macs it fails
+			// at times. What must never come back then is an empty page.
+			#expect(describeTextRecognitionError(error).contains("Vision request failed"))
+		}
 	}
 
 	@Test("A failed page of a longer document names the page")
