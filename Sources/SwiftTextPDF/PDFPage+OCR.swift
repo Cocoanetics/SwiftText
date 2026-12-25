@@ -122,13 +122,31 @@ extension PDFPage {
 	 - Returns: An array of `TextLine` objects representing recognized text lines from the page.
 	 - Discussion:
 	   This method first attempts to extract text using the PDFKit text selection mechanism. If no selectable text is found, it falls back to OCR using Apple's Vision framework.
+
+	   Recognition failures are logged to standard error and reported as an empty
+	   result. Call ``textLinesThrowing(forceOCR:dpi:languages:)`` to receive Vision's error instead.
 	 */
 	public func textLines(forceOCR: Bool = false, dpi: CGFloat = 300, languages: [String] = []) -> [TextLine] {
+		do {
+			return try textLinesThrowing(forceOCR: forceOCR, dpi: dpi, languages: languages)
+		} catch {
+			logTextRecognitionFailure(error)
+			return []
+		}
+	}
+
+	/**
+	 Extracts all text lines from the PDF page as `TextLine` objects.
+
+	 - Throws: An `OCRError` if rendering or text recognition fails. A page on which nothing is recognised returns an empty array.
+	 - Discussion:
+	   This method first attempts to extract text using the PDFKit text selection mechanism. If no selectable text is found, it falls back to OCR using Apple's Vision framework.
+	 */
+	public func textLinesThrowing(forceOCR: Bool = false, dpi: CGFloat = 300, languages: [String] = []) throws -> [TextLine] {
 		if forceOCR {
 			// Ignore the text layer: a scanner's own layer can be worse than a fresh pass.
-			if #available(iOS 13.0, tvOS 13.0, macOS 10.15, visionOS 1.0, *),
-			   let ocrLines = try? performOCR(dpi: dpi, languages: languages) {
-				return ocrLines
+			if #available(iOS 13.0, tvOS 13.0, macOS 10.15, visionOS 1.0, *) {
+				return try performOCR(dpi: dpi, languages: languages) ?? []
 			}
 			return []
 		}
@@ -137,12 +155,28 @@ extension PDFPage {
 			return selectionLines
 		}
 
-		if let ocrLines = textLinesFromOCR(dpi: dpi, languages: languages) {
-			return ocrLines
+		return try textLinesFromOCR(dpi: dpi, languages: languages) ?? []
+	}
+
+	#if canImport(Vision)
+	@available(iOS 13.0, tvOS 13.0, macOS 10.15, visionOS 1.0, *)
+	package func textLinesThrowing(
+		forceOCR: Bool = false,
+		dpi: CGFloat = 300,
+		languages: [String] = [],
+		recognizer: some TextRecognizing
+	) throws -> [TextLine] {
+		if forceOCR {
+			return try performOCR(dpi: dpi, languages: languages, recognizer: recognizer)
 		}
 
-		return []
+		if let selectionLines = textLinesFromSelections(), !selectionLines.isEmpty {
+			return selectionLines
+		}
+
+		return try performOCR(dpi: dpi, languages: languages, recognizer: recognizer)
 	}
+	#endif
 
 	public func textLinesFromSelections() -> [TextLine]? {
 		let pageBounds = bounds(for: .mediaBox)
@@ -169,10 +203,9 @@ extension PDFPage {
 		return fragments.isEmpty ? nil : fragments.assembledLines(splitVerticalFragments: true)
 	}
 
-	func textLinesFromOCR(dpi: CGFloat = 300, languages: [String] = []) -> [TextLine]? {
-		if #available(iOS 13.0, tvOS 13.0, macOS 10.15, visionOS 1.0, *),
-		   let textLines = try? performOCR(dpi: dpi, languages: languages) {
-			return textLines
+	func textLinesFromOCR(dpi: CGFloat = 300, languages: [String] = []) throws -> [TextLine]? {
+		if #available(iOS 13.0, tvOS 13.0, macOS 10.15, visionOS 1.0, *) {
+			return try performOCR(dpi: dpi, languages: languages)
 		}
 
 		return nil
@@ -209,6 +242,19 @@ extension PDFPage {
 		let (cgImage, _) = try renderedPageImage(dpi: dpi)
 		return try cgImage.performOCR(imageSize: pageBounds.size, languages: languages)
 	}
+
+	#if canImport(Vision)
+	@available(iOS 13.0, tvOS 13.0, macOS 10.15, visionOS 1.0, *)
+	package func performOCR(
+		dpi: CGFloat = 300,
+		languages: [String] = [],
+		recognizer: some TextRecognizing
+	) throws -> [TextLine] {
+		let pageBounds = self.bounds(for: .mediaBox)
+		let (cgImage, _) = try renderedPageImage(dpi: dpi)
+		return try cgImage.performOCR(imageSize: pageBounds.size, languages: languages, recognizer: recognizer)
+	}
+	#endif
 
 	/// How a font found in a page's text layer is set.
 	///

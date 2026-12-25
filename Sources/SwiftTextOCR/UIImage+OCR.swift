@@ -40,6 +40,15 @@ public extension UIImage {
 		return cgImage.textLines(imageSize: self.size)
 	}
 
+	/// Same as ``textLines()``, throwing when recognition fails.
+	@available(iOS 13.0, tvOS 13.0, macOS 10.15, visionOS 1.0, *)
+	func textLinesThrowing() throws -> [TextLine] {
+		guard let cgImage = self.cgImage else {
+			throw OCRError.failedToCreateCGImage
+		}
+		return try cgImage.textLinesThrowing(imageSize: self.size)
+	}
+
 	/**
 	 Extracts all text from the image organized into lines, preserving logical line breaks.
 	 
@@ -51,6 +60,15 @@ public extension UIImage {
 		return cgImage.stringsFromLines(imageSize: self.size)
 	}
 
+	/// Same as ``stringsFromLines``, throwing when recognition fails.
+	@available(iOS 13.0, tvOS 13.0, macOS 10.15, visionOS 1.0, *)
+	func stringsFromLinesThrowing() throws -> [String] {
+		guard let cgImage = self.cgImage else {
+			throw OCRError.failedToCreateCGImage
+		}
+		return try cgImage.stringsFromLinesThrowing(imageSize: self.size)
+	}
+
 	/**
 	 Extracts all text from the image as a single string, preserving vertical spacing.
 	 
@@ -60,6 +78,15 @@ public extension UIImage {
 	func extractText() -> String {
 		guard let cgImage = self.cgImage else { return "" }
 		return cgImage.extractText(imageSize: self.size)
+	}
+
+	/// Same as ``extractText()``, throwing when recognition fails.
+	@available(iOS 13.0, tvOS 13.0, macOS 10.15, visionOS 1.0, *)
+	func extractTextThrowing() throws -> String {
+		guard let cgImage = self.cgImage else {
+			throw OCRError.failedToCreateCGImage
+		}
+		return try cgImage.extractTextThrowing(imageSize: self.size)
 	}
 }
 #endif

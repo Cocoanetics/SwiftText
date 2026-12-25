@@ -72,7 +72,7 @@ struct DocumentBlockExtractor {
 	}
 
 	func extractBlocks(from container: DocumentObservation.Container, applyPostProcessing: Bool = true) throws -> [DocumentBlock] {
-		let ocrLines = allowStandaloneSupplementation ? recognizeTextLines() : []
+		let ocrLines = allowStandaloneSupplementation ? try recognizeTextLines() : []
 		var usedOCRLineIDs = Set<Int>()
 		var usedOCRTexts = Set<String>()
 
@@ -91,7 +91,7 @@ struct DocumentBlockExtractor {
 	}
 
 	func extractBlocksWithImages(from container: DocumentObservation.Container, applyPostProcessing: Bool = true) throws -> (blocks: [DocumentBlock], images: [DocumentImage]) {
-		let ocrLines = allowStandaloneSupplementation ? recognizeTextLines() : []
+		let ocrLines = allowStandaloneSupplementation ? try recognizeTextLines() : []
 		var usedOCRLineIDs = Set<Int>()
 		var usedOCRTexts = Set<String>()
 
@@ -296,7 +296,7 @@ struct DocumentBlockExtractor {
 		let textBounds = structured.compactMap { block -> CGRect? in
 			if case .image = block.kind { return nil }
 			return block.bounds
-		} + (allowStandaloneSupplementation ? ocrLines : recognizeTextLines()).map(\.bounds)
+		} + (allowStandaloneSupplementation ? ocrLines : try recognizeTextLines()).map(\.bounds)
 		let regions = detectVisualRegions(in: image, pageSize: pageSize, excluding: textBounds)
 		let pageBounds = CGRect(origin: .zero, size: pageSize)
 
@@ -314,8 +314,8 @@ struct DocumentBlockExtractor {
 		return (imageBlocks, images)
 	}
 
-	private func recognizeTextLines() -> [OCRLine] {
-		guard let textLines = try? image.performOCR(imageSize: pageSize, languages: languages) else {
+	private func recognizeTextLines() throws -> [OCRLine] {
+		guard let textLines = try image.performOCR(imageSize: pageSize, languages: languages) else {
 			return []
 		}
 
