@@ -268,6 +268,47 @@ extension WebKitIntegrationTests {
 		#expect(exports[0] == exports[1])
 	}
 
+	/// Seven rows fit below the heading. The number has to be odd: the next part of the table then starts
+	/// with a row that was even, and a marker left from the first export would still color it in the second.
+	@Test("Repeated exports restore selector markers on cloned table fragments", .timeLimit(.minutes(2)))
+	func repeatedExportRestoresClonedSelectorMarkers() async throws {
+		let rows = (1 ... 20).map { index in
+			"<tr data-swift-text-keep-selectors=\"row-\(index)\"><td>row-\(index).</td></tr>"
+		}.joined()
+		let table = "<table data-swift-text-keep-selectors=\"authored-table\"><thead><tr><th>header</th></tr></thead><tbody>\(rows)</tbody></table>"
+		let css = "h2 { break-after: avoid; break-inside: avoid; } tbody td { height: 120px; } :nth-child(even) { background: red; }"
+		let browser = self.browser(chapters([("styles", "<h2>head-styles</h2>\(table)")], filler: 890, css: css))
+		let webView = try await browser.loadedWebView()
+		let setup = """
+		window.keepRowStyles = () => JSON.stringify(Array.from(document.querySelectorAll('tbody tr'), row => getComputedStyle(row).backgroundColor));
+		window.keepPrintedStyles = [];
+		// This handler runs before print preparation's afterprint cleanup, so it
+		// records the styles used to draw the PDF, while selectors are protected.
+		window.addEventListener('afterprint', () => window.keepPrintedStyles.push(window.keepRowStyles()));
+		for (const element of document.querySelectorAll('table, table *')) {
+			element.dataset.expectedKeepMarker = element.getAttribute('data-swift-text-keep-selectors') || '';
+		}
+		void 0;
+		"""
+		_ = try await webView.evaluateJavaScript(setup)
+		for index in 0 ..< 2 {
+			let expected = try await webView.evaluateJavaScript("window.keepRowStyles()") as? String
+			let document = try #require(PDFDocument(data: try await browser.exportPaginatedPDFData(paperSize: paper)))
+			#expect(document.pageCount > 1)
+			let printed = try await webView.evaluateJavaScript("window.keepPrintedStyles[\(index)]") as? String
+			#expect(printed == expected, "export \(index + 1): rows must use their freshly captured authored styles")
+			let restored = try await webView.evaluateJavaScript("""
+			Array.from(document.querySelectorAll('table, table *, [data-swift-text-keep-selectors]')).every(element =>
+				element.getAttribute('data-swift-text-keep-selectors') === (element.dataset.expectedKeepMarker || null))
+			""") as? Bool
+			#expect(restored == true, "export \(index + 1): clones must recover authored attributes or have their temporary markers removed")
+			if index == 0 {
+				let count = try await webView.evaluateJavaScript("document.querySelector('tbody').rows.length") as? Int
+				#expect(count == 7, "the fixture no longer moves even rows to odd places")
+			}
+		}
+	}
+
 	private func browser(_ html: String) -> WebKitBrowser {
 		let browser = WebKitBrowser(htmlString: html)
 		browser.timeout = 30

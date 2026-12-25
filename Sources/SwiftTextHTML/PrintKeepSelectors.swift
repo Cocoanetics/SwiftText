@@ -12,7 +12,7 @@ enum PrintKeepSelectors {
 		if (!retained.length && !anchors.length) return;
 		const positions = retained.map(box => [box, box.parentNode, box.nextSibling]);
 		for (const box of retained) box.remove();
-		const saved = [], marked = new Map(), changes = [], probes = [];
+		const saved = [], marked = new Map(), originals = new Map(), changes = [], probes = [];
 		const attribute = 'data-swift-text-keep-selectors';
 		let sequence = 0;
 		// CSSOM serializes selectors, but commas inside :is(), attributes and quoted
@@ -84,7 +84,13 @@ enum PrintKeepSelectors {
 				});
 				if (changed) saved.push([rule, rule.selectorText, selectors.join(',')]);
 			}
-			for (const [element, state] of marked) element.setAttribute(attribute, state.tokens.join(' '));
+			for (const [element, state] of marked) {
+				// Cloned fragments copy this identity too, so cleanup can recover the
+				// authored attribute even after the original table has been removed.
+				const marker = 'n' + originals.size + ' ' + state.tokens.join(' ');
+				originals.set(marker, state.original);
+				element.setAttribute(attribute, marker);
+			}
 			for (const [rule, , selector] of saved) rule.selectorText = selector;
 		} finally {
 			for (const probe of probes) probe.remove();
@@ -92,9 +98,13 @@ enum PrintKeepSelectors {
 		}
 		function restore() {
 			for (const [rule, selector] of saved) rule.selectorText = selector;
-			for (const [element, state] of marked) {
-				if (state.original === null) element.removeAttribute(attribute);
-				else element.setAttribute(attribute, state.original);
+			const elements = new Set([...marked.keys(), ...document.querySelectorAll('[' + attribute + ']')]);
+			for (const element of elements) {
+				const marker = element.getAttribute(attribute);
+				if (!originals.has(marker)) continue;
+				const original = originals.get(marker);
+				if (original === null) element.removeAttribute(attribute);
+				else element.setAttribute(attribute, original);
 			}
 			window.removeEventListener('afterprint', restore);
 			delete window.swiftTextRestoreKeepSelectors;
