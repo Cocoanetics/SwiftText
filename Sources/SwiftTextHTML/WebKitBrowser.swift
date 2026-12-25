@@ -533,7 +533,14 @@ package class WebKitBrowser: NSObject, WKNavigationDelegate {
 					// AppKit rounds the printable rectangle to integral points. Leave
 					// two CSS pixels so that rounding cannot spill a fragment's last row.
 					const pageHeight = (printableHeight / 0.75 - 2) / authoredZoom * rectZoomFactor();
-					const keptRuns = keepWithNext(pageHeight);
+					// Tables are divided even where the headings cannot be kept.
+					let keptRuns = new Map();
+					try {
+						keptRuns = keepWithNext(pageHeight);
+					} catch (error) {
+						console.error(error);
+						\(PrintKeepWithNext.removeBoxes)
+					}
 					for (const table of Array.from(document.querySelectorAll('table'))) {
 						fragmentTable(table, pageHeight, layoutWidth, keptRuns.get(table));
 					}

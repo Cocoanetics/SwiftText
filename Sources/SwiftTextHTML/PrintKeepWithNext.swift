@@ -32,12 +32,24 @@ enum PrintKeepWithNext {
 		protectKeepSelectors();
 		const avoids = value => /^avoid(-page)?$/.test(value);
 		const forces = value => /^(page|always|left|right|recto|verso)$/.test(value);
-		const top = element => element.getBoundingClientRect().top;
-		const bottom = element => element.getBoundingClientRect().bottom;
+		// One range for all: WebKit updates every live one on every change to the document.
+		const range = document.createRange();
+		// A text node has no rectangle of its own.
+		function rectOf(node) {
+			if (node.nodeType !== Node.TEXT_NODE) return node.getBoundingClientRect();
+			range.selectNodeContents(node);
+			return range.getBoundingClientRect();
+		}
+		const top = node => rectOf(node).top;
+		const bottom = node => rectOf(node).bottom;
 		const isInline = node => node.nodeType === Node.TEXT_NODE || /^(inline|ruby|math)/.test(getComputedStyle(node).display);
+		// An element without a box of its own: its children are laid out as those of its parent.
+		const isContents = node => node.nodeType === Node.ELEMENT_NODE && getComputedStyle(node).display === 'contents';
+		const replaced = /^(IMG|SVG|CANVAS|VIDEO|AUDIO|IFRAME|OBJECT|EMBED|INPUT|SELECT|TEXTAREA|BUTTON)$/i;
 
 		function inFlow(element) {
 			const style = getComputedStyle(element);
+			if (style.display === 'contents') return true;
 			return style.display !== 'none' && style.float === 'none' && !/^(absolute|fixed)$/.test(style.position);
 		}
 
@@ -86,19 +98,20 @@ enum PrintKeepWithNext {
 			return false;
 		}
 
-		// One range for all: WebKit updates every live one on every change to the document.
-		const range = document.createRange();
-		// The lines of the inline content from a node on, and the block below them.
+		// The element whose box holds a node.
+		function boxParent(node) {
+			let parent = node.parentNode;
+			while (isContents(parent)) parent = parent.parentNode;
+			return parent;
+		}
+		// The next node in the same box, out of the elements without one that a node ends.
+		function nextInBox(node) {
+			while (!node.nextSibling && isContents(node.parentNode)) node = node.parentNode;
+			return node.nextSibling;
+		}
+		// The lines of the inline content from a node on, and what is below them.
 		function linesFrom(first) {
-			let last = first;
-			while (last.nextSibling) {
-				const next = last.nextSibling;
-				if (next.nodeType === Node.ELEMENT_NODE && inFlow(next) && !isInline(next)) break;
-				last = next;
-			}
 			const lines = [];
-			range.setStartBefore(first);
-			range.setEndAfter(last);
 			// Measure only in-flow inline boxes: a float's rectangle is not a line.
 			const rects = [];
 			function collect(node) {
@@ -106,17 +119,25 @@ enum PrintKeepWithNext {
 					range.selectNodeContents(node);
 					rects.push(...range.getClientRects());
 				} else if (node.nodeType === Node.ELEMENT_NODE && inFlow(node)) {
-					if (/^(inline-block|inline-flex|inline-grid|inline-table)$/.test(getComputedStyle(node).display)) {
+					if (replaced.test(node.tagName) || /^(inline-block|inline-flex|inline-grid|inline-table)$/.test(getComputedStyle(node).display)) {
 						rects.push(node.getBoundingClientRect());
 					} else {
 						for (const child of node.childNodes) collect(child);
 					}
 				}
 			}
-			for (let node = first; node; node = node.nextSibling) {
+			let node = first;
+			while (node) {
+				if (isContents(node) && node.firstChild) {
+					node = node.firstChild;
+					continue;
+				}
+				if (node.nodeType === Node.ELEMENT_NODE && inFlow(node) && !isInline(node) && !isContents(node)) break;
 				collect(node);
-				if (node === last) break;
+				node = nextInBox(node);
 			}
+			let below = null;
+			for (; node && below === null; node = nextInBox(node)) below = flowBox(node);
 			for (const rect of rects) {
 				if (rect.width <= 0 || rect.height <= 0) continue;
 				// A raised or lowered box belongs to the line its middle is in.
@@ -128,14 +149,14 @@ enum PrintKeepWithNext {
 					lines.push({ top: rect.top, bottom: rect.bottom });
 				}
 			}
-			return { lines, below: firstBox(last.nextSibling) };
+			return { lines, below };
 		}
 		// Whether a block is not divided between pages. One taller than a page is.
 		function isWhole(block) {
 			const style = getComputedStyle(block);
 			if (block.getBoundingClientRect().height > pageHeight) return false;
 			if (avoids(style.breakInside) || /flex|grid/.test(style.display)) return true;
-			if (/^(H[1-6]|HR|IMG|SVG|CANVAS|VIDEO|IFRAME|OBJECT|EMBED|INPUT|SELECT|TEXTAREA|BUTTON)$/i.test(block.tagName)) return true;
+			if (/^(H[1-6]|HR)$/i.test(block.tagName) || replaced.test(block.tagName)) return true;
 			const first = firstBox(block.firstChild);
 			if (!first) return first === null;
 			if (!isInline(first)) return false;
@@ -151,9 +172,10 @@ enum PrintKeepWithNext {
 			}
 			const first = isInline(piece) ? piece : firstBox(piece.firstChild);
 			if (!first || !isInline(first)) return bottom(piece);
-			const { lines, below } = linesFrom(first), orphans = parseInt(getComputedStyle(first.parentNode).orphans) || 1;
+			const parent = boxParent(first);
+			const { lines, below } = linesFrom(first), orphans = parseInt(getComputedStyle(parent).orphans) || 1;
 			if (orphans < lines.length) return Math.max(lines[orphans - 1].bottom, lines[orphans].top);
-			return below ? top(below) : bottom(first.parentNode);
+			return below ? top(below) : bottom(parent);
 		}
 
 		// The blocks from `start` on that must not end a page, where the last of them

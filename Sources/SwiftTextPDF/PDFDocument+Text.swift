@@ -24,11 +24,61 @@ public extension PDFDocument {
 
 		for pageIndex in 0..<self.pageCount {
 			guard let page = self.page(at: pageIndex) else { continue }
-			allLines.append(contentsOf: page.textLines(forceOCR: forceOCR, dpi: dpi, languages: languages))
+			do {
+				allLines.append(contentsOf: try page.textLinesThrowing(forceOCR: forceOCR, dpi: dpi, languages: languages))
+			} catch {
+				logTextRecognitionFailure(OCRError.failedOnPage(page: pageIndex + 1, error))
+			}
 		}
 
 		return allLines
 	}
+
+	/**
+	 Extracts all text lines from the PDF document as `TextLine` objects.
+
+	 - Throws: An `OCRError` if text recognition fails. The error names the 1-based page. A page on which nothing is recognised contributes no lines.
+	 - Discussion:
+	   This method processes each page, first attempting to extract text using the PDFKit text selection mechanism. If no selectable text is found, it falls back to OCR using Apple's Vision framework.
+	 */
+	func textLinesThrowing(forceOCR: Bool = false, dpi: CGFloat = 300, languages: [String] = []) throws -> [TextLine] {
+		var allLines = [TextLine]()
+
+		for pageIndex in 0..<self.pageCount {
+			guard let page = self.page(at: pageIndex) else { continue }
+			do {
+				allLines.append(contentsOf: try page.textLinesThrowing(forceOCR: forceOCR, dpi: dpi, languages: languages))
+			} catch {
+				throw OCRError.failedOnPage(page: pageIndex + 1, error)
+			}
+		}
+
+		return allLines
+	}
+
+	#if canImport(Vision)
+	@available(iOS 13.0, tvOS 13.0, macOS 10.15, visionOS 1.0, *)
+	package func textLinesThrowing(
+		forceOCR: Bool = false,
+		dpi: CGFloat = 300,
+		languages: [String] = [],
+		recognizer: some TextRecognizing
+	) throws -> [TextLine] {
+		var allLines = [TextLine]()
+
+		for pageIndex in 0..<self.pageCount {
+			guard let page = self.page(at: pageIndex) else { continue }
+			do {
+				allLines.append(contentsOf: try page.textLinesThrowing(
+					forceOCR: forceOCR, dpi: dpi, languages: languages, recognizer: recognizer))
+			} catch {
+				throw OCRError.failedOnPage(page: pageIndex + 1, error)
+			}
+		}
+
+		return allLines
+	}
+	#endif
 
 	/**
 	 Extracts all text from the PDF document organized into lines, preserving logical line breaks.
@@ -41,6 +91,11 @@ public extension PDFDocument {
 		return textLines().map { $0.combinedText }
 	}
 
+	/// Same as ``stringsFromLines``, throwing when recognition fails on a page.
+	func stringsFromLinesThrowing() throws -> [String] {
+		try textLinesThrowing().map { $0.combinedText }
+	}
+
 	/**
 	 Extracts all text from the PDF document as a single string, preserving vertical spacing and page breaks.
 	 
@@ -48,6 +103,12 @@ public extension PDFDocument {
 	 */
 	func extractText() -> String {
 		return textLines().string()
+	}
+
+	/// Same as ``extractText()``, throwing when recognition fails on a page.
+	/// The error names the 1-based page.
+	func extractTextThrowing() throws -> String {
+		try textLinesThrowing().string()
 	}
 
 	/**

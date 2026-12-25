@@ -154,12 +154,17 @@ struct OCR: AsyncParsableCommand {
 			for pageIndex in 0..<pdfDocument.pageCount {
 				guard let page = pdfDocument.page(at: pageIndex) else { continue }
 				// A page without detectable structure simply has no images to save.
-				guard let semantics = try? await page.documentSemantics(dpi: CGFloat(dpi), applyPostProcessing: false, languages: recognitionLanguages) else { continue }
+				let semantics = try await readingPage(pageIndex) {
+					try await structureIfAny {
+						try await page.documentSemantics(dpi: CGFloat(dpi), applyPostProcessing: false, languages: recognitionLanguages)
+					}
+				}
+				guard let semantics else { continue }
 				_ = try saveImagesIfNeeded(images: semantics.images, pageIndex: pageIndex)
 			}
 		}
 
-		let textLines = pdfDocument.textLines(forceOCR: forceOcr, dpi: CGFloat(dpi), languages: recognitionLanguages)
+		let textLines = try pdfDocument.textLinesThrowing(forceOCR: forceOcr, dpi: CGFloat(dpi), languages: recognitionLanguages)
 		if lines {
 			return textLines.map(\.combinedText).joined(separator: "\n")
 		}
@@ -179,7 +184,7 @@ struct OCR: AsyncParsableCommand {
 
 		if markdown {
 			if #available(iOS 26.0, tvOS 26.0, macOS 26.0, visionOS 26.0, *) {
-				let textLines = cgImage.textLines(imageSize: pageSize, languages: recognitionLanguages)
+				let textLines = try cgImage.textLinesThrowing(imageSize: pageSize, languages: recognitionLanguages)
 				let (blocks, lookup) = try await semanticMarkdownBlocks(for: cgImage, pageSize: pageSize, textLines: textLines)
 				var imageLookup = lookup
 				return DocumentBlockMarkdownRenderer.markdown(
@@ -197,13 +202,16 @@ struct OCR: AsyncParsableCommand {
 			guard #available(iOS 26.0, tvOS 26.0, macOS 26.0, visionOS 26.0, *) else {
 				throw ValidationError("Saving images requires Vision document segmentation, which is unavailable on this platform.")
 			}
-			if let semantics = try? await documentSemantics(from: cgImage, applyPostProcessing: false, languages: recognitionLanguages) {
+			do {
+				let semantics = try await documentSemantics(from: cgImage, applyPostProcessing: false, languages: recognitionLanguages)
 				_ = try saveImagesIfNeeded(images: semantics.images)
+			} catch DocumentScannerError.unrecognizedDocument {
+				// A page without detectable structure simply has no images to save.
 			}
 		}
 
 		// Non-markdown: fallback to OCR lines
-		let textLines = cgImage.textLines(imageSize: pageSize, languages: recognitionLanguages)
+		let textLines = try cgImage.textLinesThrowing(imageSize: pageSize, languages: recognitionLanguages)
 		if lines {
 			return textLines.map(\.combinedText).joined(separator: "\n")
 		}
@@ -467,7 +475,7 @@ struct HTML: AsyncParsableCommand {
 			}
 		}
 
-		let textLines = pdfDocument.textLines()
+		let textLines = try pdfDocument.textLinesThrowing()
 		return textLines.string()
 	}
 
@@ -821,7 +829,7 @@ struct Overlay: AsyncParsableCommand {
 			throw ValidationError("Vision document segmentation is unavailable on this platform.")
 		}
 
-			let textLines = cgImage.textLines(imageSize: pageSize)
+			let textLines = try cgImage.textLinesThrowing(imageSize: pageSize)
 			let rectangles = raw ? try detectedRectangles(from: cgImage) : []
 			let blocks: [DocumentBlock]
 			if raw {
@@ -858,19 +866,19 @@ struct Overlay: AsyncParsableCommand {
 
 				let rectangles = raw ? try page.detectedRectangles(dpi: dpi) : []
 				let (renderedPage, renderedSize) = try page.renderedPageImage(dpi: dpi)
-				let textLines: [TextLine]
-				if raw {
-					textLines = page.textLines()
-				} else {
-					textLines = renderedPage.textLines(imageSize: renderedSize)
-				}
-
-				let blocks: [DocumentBlock]
-				if raw {
-					let rawBlocks = try await page.documentBlocksWithImages(dpi: dpi, applyPostProcessing: false).blocks
-					blocks = postProcessBlocks(rawBlocks, pageSize: renderedSize)
-				} else {
-					blocks = try await reconstructedBlocks(for: renderedPage, textLines: textLines)
+				let (textLines, blocks) = try await readingPage(pageIndex) { () -> ([TextLine], [DocumentBlock]) in
+					if raw {
+						let textLines = try page.textLinesThrowing()
+						let rawBlocks = try await structureIfAny {
+							try await page.documentBlocksWithImages(dpi: dpi, applyPostProcessing: false).blocks
+						}
+						return (textLines, postProcessBlocks(rawBlocks ?? [], pageSize: renderedSize))
+					}
+					let textLines = try renderedPage.textLinesThrowing(imageSize: renderedSize)
+					let blocks = try await structureIfAny {
+						try await reconstructedBlocks(for: renderedPage, textLines: textLines)
+					}
+					return (textLines, blocks ?? [])
 				}
 
 				let overlay = try OverlayRenderer.overlayImage(
@@ -939,6 +947,25 @@ private func convertToDocumentBlockLines(_ lines: [TextLine]) -> [DocumentBlock.
 	}
 }
 
+/// Names the page when reading it fails, so it can be found in a longer document.
+func readingPage<T>(_ pageIndex: Int, _ read: () async throws -> T) async throws -> T {
+	do {
+		return try await read()
+	} catch {
+		throw ValidationError("Text recognition failed on page \(pageIndex + 1): \(error)")
+	}
+}
+
+/// What `read` finds, or nil when Vision sees no document on the page, as on a
+/// blank one: a page without structure, not a failed recognition.
+func structureIfAny<T>(_ read: () async throws -> T) async throws -> T? {
+	do {
+		return try await read()
+	} catch DocumentScannerError.unrecognizedDocument {
+		return nil
+	}
+}
+
 /// Segments each page of a PDF into blocks on its own. Each page keeps its own
 /// text lines so the renderer orders blocks within their page and never across
 /// pages, whose coordinates all start at that page's top.
@@ -960,10 +987,17 @@ private func semanticMarkdownPages(
 			pages.append(DocumentBlockPage(blocks: []))
 			continue
 		}
-		// The composer reconciles the blocks with the text layer itself.
-		let semantics = try await page.documentSemantics(dpi: dpi, applyPostProcessing: false, languages: languages)
 		let layoutSize = page.bounds(for: .mediaBox).size
-		let lines = page.textLines(forceOCR: forceOCR, dpi: dpi, languages: languages)
+		// The composer reconciles the blocks with the text layer itself.
+		let (semantics, lines) = try await readingPage(pageIndex) { () -> (DocumentSemantics, [TextLine]) in
+			let semantics = try await structureIfAny {
+				try await page.documentSemantics(dpi: dpi, applyPostProcessing: false, languages: languages)
+			}
+			let lines = try page.textLinesThrowing(forceOCR: forceOCR, dpi: dpi, languages: languages)
+			// Without a structure the page is its text lines; the size is the one a rendered page has.
+			let referenceSize = CGSize(width: layoutSize.width * dpi / 72, height: layoutSize.height * dpi / 72)
+			return (semantics ?? DocumentSemantics(referenceSize: referenceSize, blocks: [], images: []), lines)
+		}
 		let grouped = TextLineSemanticComposer.composeBlocks(
 			from: lines,
 			semantics: semantics,

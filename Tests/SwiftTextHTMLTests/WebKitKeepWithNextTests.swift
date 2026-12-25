@@ -103,6 +103,97 @@ extension WebKitIntegrationTests {
 		#expect(pages(of: "repeated-header", in: document).count >= 2)
 	}
 
+	/// `display: contents` leaves an element without a box, so its content belongs to the lines around it.
+	@Test("Text in a display: contents element counts as part of the lines around it", .timeLimit(.minutes(2)))
+	func displayContentsWithinTheFirstLines() async throws {
+		let open = "<span style=\"display: contents\">", rest = "<br>two<br>three<br>four<br>five<br>six"
+		var cases: [(name: String, body: String)] = [
+			("middle", "<p>Text \(open)next-middle</span> more\(rest)</p>"),
+			("first", "<p>\(open)next-first</span> more\(rest)</p>"),
+			("nested", "<p>\(open)\(open)Text</span> \(open)next-nested</span></span> more\(rest)</p>"),
+			("floated", "<p>Text <span style=\"display: contents; float: right\">next-floated</span> more\(rest)</p>"),
+			// The block ends the lines, too few of them to be divided, wherever it is found.
+			("block", "<div class=\"text\">Text \(open)next-block<br>two<div>under-block</div>tail</span></div>"),
+			("after", "<div class=\"text\">Text \(open)next-after<br>two</span><div>under-after</div>tail</div>"),
+			// An empty block ends them as well, and what comes below is text again.
+			("empty", "<div class=\"text\">next-empty<br>two<div></div>under-empty<br>four<br>five</div>")
+		].map { ($0.0, "<h2>head-\($0.0)</h2>\($0.1)") }
+		let rows = String(repeating: "<tr><td>row</td></tr>", count: 60)
+		cases.append(("table", "<table><thead><tr><th>repeated-header</th></tr></thead><tbody>\(rows)</tbody></table>"))
+		let css = "h2 { break-after: avoid; } .text { orphans: 2; widows: 2; }"
+		let document = try await paginate(chapters(cases, filler: 890, css: css))
+		for (name, _) in cases.dropLast() {
+			let head = pages(of: "head-\(name)", in: document)
+			#expect(head.count == 1, "\(name): the heading is on pages \(head)")
+			#expect(head == pages(of: "next-\(name)", in: document), "\(name): the heading was left behind")
+			#expect(head != pages(of: "fill-\(name)", in: document), "\(name): the fixture no longer reaches the foot of the page")
+		}
+		#expect(pages(of: "repeated-header", in: document).count >= 2)
+	}
+
+	/// Two of the boxes fit side by side, and the eight rows of them are taller than a page. There is no
+	/// space between them, as that would be text on every row.
+	@Test("A heading stays with the first rows of inline images", .timeLimit(.minutes(2)))
+	func inlineImagesCountAsLines() async throws {
+		let size = "width=\"250\" height=\"150\""
+		let images = [
+			("img", "<img \(size) src=\"data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7\">"),
+			("svg", "<svg \(size)><rect \(size)/></svg>"),
+			("canvas", "<canvas \(size)></canvas>"),
+			("video", "<video \(size)></video>")
+		]
+		let cases = images.flatMap { kind, image -> [(name: String, body: String)] in
+			let row = Array(repeating: image, count: 16).joined()
+			return [
+				("\(kind)-only", "<h2>head-\(kind)-only</h2><p>\(row)</p>"),
+				("\(kind)-text", "<h2>head-\(kind)-text</h2><p>next-\(kind)-text \(row)</p>")
+			]
+		}
+		let document = try await paginate(chapters(cases, filler: 890))
+		for (name, _) in cases {
+			let head = try #require(pages(of: "head-\(name)", in: document).first)
+			let fill = try #require(pages(of: "fill-\(name)", in: document).first)
+			#expect(pages(of: "head-\(name)", in: document).count == 1)
+			#expect(head == fill + 1, "\(name): the heading is on page \(head), the filler on \(fill)")
+			if name.hasSuffix("text") { #expect(pages(of: "next-\(name)", in: document) == [head]) }
+		}
+		// The filler, the heading with its first rows, and the other rows.
+		#expect(document.pageCount == cases.count * 3)
+	}
+
+	/// The page replaces a DOM method, so that laying the boxes fails once all of them are in the document.
+	@Test("An error while headings are kept does not stop the division of tables", .timeLimit(.minutes(2)))
+	func failedKeepStillDividesTables() async throws {
+		let rows = String(repeating: "<tr><td>row</td></tr>", count: 60)
+		let table = "<table><thead><tr><th>repeated-header</th></tr></thead><tbody>\(rows)</tbody></table>"
+		let css = "h2 { break-after: avoid; } .filler + h2 { font-style: italic; }"
+		let browser = self.browser(chapters([("text", "<h2>head-text</h2><p>\(lines("text"))</p>"), ("table", table)], filler: 890, css: css))
+		let webView = try await browser.loadedWebView()
+		_ = try await webView.evaluateJavaScript("""
+		window.keptWhenFailing = 0;
+		const setProperty = CSSStyleDeclaration.prototype.setProperty;
+		CSSStyleDeclaration.prototype.setProperty = function(name, ...rest) {
+			const kept = document.querySelectorAll('swifttext-keep').length;
+			if (name === 'margin-bottom' && kept) {
+				window.keptWhenFailing = kept;
+				throw new Error('refused');
+			}
+			return setProperty.call(this, name, ...rest);
+		};
+		void 0;
+		""")
+		let document = try #require(PDFDocument(data: try await browser.exportPaginatedPDFData(paperSize: paper)))
+		#expect(pages(of: "repeated-header", in: document).count >= 2)
+		#expect(pages(of: "head-text", in: document).count == 1)
+		let kept = try await webView.evaluateJavaScript("window.keptWhenFailing") as? Int
+		#expect(kept == 1, "the fixture no longer fails with a box in place")
+		let clean = try await webView.evaluateJavaScript("""
+		!document.querySelector('swifttext-keep, [data-swift-text-keep-selectors]')
+			&& Array.from(document.styleSheets).every(sheet => Array.from(sheet.cssRules).every(rule => !rule.cssText.includes('swift-text-keep')))
+		""") as? Bool
+		#expect(clean == true, "boxes or selector markers are left behind")
+	}
+
 	@Test("Print boxes preserve adjacent and positional selectors", .timeLimit(.minutes(2)))
 	func keepBoxesPreserveSelectors() async throws {
 		let css = """

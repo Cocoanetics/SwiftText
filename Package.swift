@@ -128,7 +128,7 @@ let cliTargets: [Target] = [
 		dependencies: [
 			"SwiftTextCLI",
 			.product(name: "ArgumentParser", package: "swift-argument-parser", condition: .when(traits: ["CLI"]))
-		],
+		] + cliMacOSDeps,
 		path: "Tests/SwiftTextCLITests"
 	)
 ]

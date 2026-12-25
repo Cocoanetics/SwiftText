@@ -41,22 +41,23 @@ public extension CGImage {
 	@available(iOS 13.0, tvOS 13.0, macOS 10.15, visionOS 1.0, *)
 	func performOCR(imageSize: CGSize, languages: [String] = []) throws -> [TextLine]? {
 		#if canImport(Vision)
-		// Perform text recognition using Vision
-		let requestHandler = VNImageRequestHandler(cgImage: self, options: [:])
-		let textRecognitionRequest = makeTextRecognitionRequest(languages: languages)
+		return try performOCR(imageSize: imageSize, languages: languages, recognizer: VisionTextRecognizer())
+		#else
+		throw OCRError.noTextRecognized
+		#endif
+	}
 
-		do {
-			try requestHandler.perform([textRecognitionRequest])
-		} catch {
-			throw OCRError.visionRequestFailed(error)
-		}
+	#if canImport(Vision)
+	/// Same as ``performOCR(imageSize:languages:)``, with the recogniser supplied
+	/// by the caller so a test can fail recognition or return no observations.
+	@available(iOS 13.0, tvOS 13.0, macOS 10.15, visionOS 1.0, *)
+	package func performOCR(
+		imageSize: CGSize,
+		languages: [String] = [],
+		recognizer: some TextRecognizing
+	) throws -> [TextLine] {
+		let results = try recognizer.recognizeText(in: self, languages: languages)
 
-		// Process the Vision results
-		guard let results = textRecognitionRequest.results else {
-			throw OCRError.noTextRecognized
-		}
-
-		// Convert Vision results into TextFragments
 		var fragments = [TextFragment]()
 		for observation in results {
 			if let topCandidate = observation.topCandidates(1).first {
@@ -85,13 +86,9 @@ public extension CGImage {
 		}
 
 		let refinedFragments = refinedFragments(from: fragments, imageSize: imageSize)
-
-		// Assemble fragments into lines
 		return refinedFragments.assembledLines(splitVerticalFragments: true)
-		#else
-		throw OCRError.noTextRecognized
-		#endif
 	}
+	#endif
 
 	/**
 	 Extracts all text lines from the image as `TextLine` objects using OCR.
@@ -100,11 +97,57 @@ public extension CGImage {
 	 - Returns: An array of `TextLine` objects representing recognized text lines from the image.
 	 - Discussion:
 	 This method performs OCR on the image to extract text. Since images don't have selectable text like PDFs, OCR is the only method available.
+
+	 Recognition failures are logged to standard error and reported as an empty
+	 result, matching a page on which nothing was recognised. Call
+	 ``textLinesThrowing(imageSize:languages:)`` to receive Vision's error instead.
 	 */
 	@available(iOS 13.0, tvOS 13.0, macOS 10.15, visionOS 1.0, *)
 	func textLines(imageSize: CGSize, languages: [String] = []) -> [TextLine] {
-		return (try? performOCR(imageSize: imageSize, languages: languages)) ?? []
+		do {
+			return try textLinesThrowing(imageSize: imageSize, languages: languages)
+		} catch {
+			logTextRecognitionFailure(error)
+			return []
+		}
 	}
+
+	/**
+	 Extracts all text lines from the image as `TextLine` objects using OCR.
+
+	 - Parameter imageSize: The size of the image in points.
+	 - Returns: An array of `TextLine` objects representing recognized text lines from the image.
+	 - Throws: An `OCRError` if text recognition fails. A page on which nothing is recognised returns an empty array.
+	 */
+	@available(iOS 13.0, tvOS 13.0, macOS 10.15, visionOS 1.0, *)
+	func textLinesThrowing(imageSize: CGSize, languages: [String] = []) throws -> [TextLine] {
+		try performOCR(imageSize: imageSize, languages: languages) ?? []
+	}
+
+	#if canImport(Vision)
+	@available(iOS 13.0, tvOS 13.0, macOS 10.15, visionOS 1.0, *)
+	package func textLinesThrowing(
+		imageSize: CGSize,
+		languages: [String] = [],
+		recognizer: some TextRecognizing
+	) throws -> [TextLine] {
+		try performOCR(imageSize: imageSize, languages: languages, recognizer: recognizer)
+	}
+
+	@available(iOS 13.0, tvOS 13.0, macOS 10.15, visionOS 1.0, *)
+	package func textLines(
+		imageSize: CGSize,
+		languages: [String] = [],
+		recognizer: some TextRecognizing
+	) -> [TextLine] {
+		do {
+			return try textLinesThrowing(imageSize: imageSize, languages: languages, recognizer: recognizer)
+		} catch {
+			logTextRecognitionFailure(error)
+			return []
+		}
+	}
+	#endif
 
 	/**
 	 Extracts all text from the image organized into lines, preserving logical line breaks.
@@ -117,15 +160,30 @@ public extension CGImage {
 		return textLines(imageSize: imageSize).map { $0.combinedText }
 	}
 
+	/// Same as ``stringsFromLines(imageSize:)``, throwing when recognition fails.
+	@available(iOS 13.0, tvOS 13.0, macOS 10.15, visionOS 1.0, *)
+	func stringsFromLinesThrowing(imageSize: CGSize) throws -> [String] {
+		try textLinesThrowing(imageSize: imageSize).map { $0.combinedText }
+	}
+
 	/**
 	 Extracts all text from the image as a single string, preserving vertical spacing.
 	 
 	 - Parameter imageSize: The size of the image in points.
 	 - Returns: A `String` containing all extracted text from the image.
+
+	 Recognition failures are logged to standard error and reported as an empty
+	 string. Call ``extractTextThrowing(imageSize:)`` to receive Vision's error instead.
 	 */
 	@available(iOS 13.0, tvOS 13.0, macOS 10.15, visionOS 1.0, *)
 	func extractText(imageSize: CGSize) -> String {
 		return textLines(imageSize: imageSize).string()
+	}
+
+	/// Same as ``extractText(imageSize:)``, throwing when recognition fails.
+	@available(iOS 13.0, tvOS 13.0, macOS 10.15, visionOS 1.0, *)
+	func extractTextThrowing(imageSize: CGSize) throws -> String {
+		try textLinesThrowing(imageSize: imageSize).string()
 	}
 }
 
