@@ -270,6 +270,7 @@ enum PrintKeepWithNext {
 			box.element.style.cssText = 'all: initial !important; display: block !important; break-inside: avoid !important; clear: '
 				+ getComputedStyle(box.anchor).clear + ' !important; height: ' + height + 'px !important; margin: 0 0 ' + -height + 'px !important;';
 		}
+		protectKeepSelectors(boxes.map(box => box.anchor));
 		for (const box of boxes) box.anchor.parentNode.insertBefore(box.element, box.anchor);
 		// Margins collapse, so the ones that leave everything in place are read off
 		// the layout: the box has none above it yet, and below it only the run's own.

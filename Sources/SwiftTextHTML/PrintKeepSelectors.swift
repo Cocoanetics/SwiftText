@@ -4,14 +4,15 @@
 /// Keeps structural CSS selectors tied to the authored tree during print preparation.
 enum PrintKeepSelectors {
 	static let script = """
-	function protectKeepSelectors() {
+	function protectKeepSelectors(anchors = []) {
 		if (window.swiftTextRestoreKeepSelectors) window.swiftTextRestoreKeepSelectors();
 		// A divided table retains its box between exports. Match against the authored
 		// siblings, then put those boxes back before measuring the print layout.
 		const retained = Array.from(document.querySelectorAll('swifttext-keep'));
+		if (!retained.length && !anchors.length) return;
 		const positions = retained.map(box => [box, box.parentNode, box.nextSibling]);
 		for (const box of retained) box.remove();
-		const saved = [], marked = new Map(), changes = [];
+		const saved = [], marked = new Map(), changes = [], probes = [];
 		const attribute = 'data-swift-text-keep-selectors';
 		let sequence = 0;
 		// CSSOM serializes selectors, but commas inside :is(), attributes and quoted
@@ -42,17 +43,9 @@ enum PrintKeepSelectors {
 						const base = suffix ? selector.slice(0, -suffix.length) : selector;
 						let matches;
 						try { matches = document.querySelectorAll(base); } catch (_) { return selector; }
-						const token = 's' + sequence++;
-						for (const element of matches) {
-							if (!marked.has(element)) marked.set(element, { original: element.getAttribute(attribute), tokens: [] });
-							marked.get(element).tokens.push(token);
-						}
-						const marker = '[' + attribute + '~="' + token + '"]';
-						// :where contributes no specificity. Each selector in a list keeps
-						// its own specificity and its place in the cascade, including !important.
-						return ':is(' + base + ', :where(' + marker + ')):where(' + marker + ')' + suffix;
+						return { selector, base, suffix, matches: Array.from(matches) };
 					});
-					changes.push([rule, replacements.join(',')]);
+					changes.push([rule, replacements]);
 				}
 				if (rule.styleSheet) { try { visit(rule.styleSheet.cssRules); } catch (_) { /* cross-origin stylesheet */ } }
 				if (rule.cssRules) visit(rule.cssRules);
@@ -62,13 +55,40 @@ enum PrintKeepSelectors {
 			for (const sheet of document.styleSheets) {
 				try { visit(sheet.cssRules); } catch (_) { /* cross-origin stylesheet */ }
 			}
-			for (const [element, state] of marked) element.setAttribute(attribute, state.tokens.join(' '));
-			for (const [rule, selector] of changes) {
-				saved.push([rule, rule.selectorText]);
-				rule.selectorText = selector;
+			for (const [box, parent, next] of positions.slice().reverse()) parent.insertBefore(box, next);
+			// Only selectors affected by these sibling insertions need protection.
+			// In particular, table row selectors must still match each new fragment.
+			for (const anchor of anchors) {
+				const probe = document.createElement('swifttext-keep');
+				probe.style.setProperty('display', 'none', 'important');
+				anchor.parentNode.insertBefore(probe, anchor);
+				probes.push(probe);
 			}
+			for (const [rule, replacements] of changes) {
+				let changed = false;
+				const selectors = replacements.map(entry => {
+					if (typeof entry === 'string') return entry;
+					const { selector, base, suffix, matches } = entry;
+					const current = Array.from(document.querySelectorAll(base));
+					if (current.length === matches.length && current.every((element, index) => element === matches[index])) return selector;
+					changed = true;
+					const token = 's' + sequence++;
+					for (const element of matches) {
+						if (!marked.has(element)) marked.set(element, { original: element.getAttribute(attribute), tokens: [] });
+						marked.get(element).tokens.push(token);
+					}
+					const marker = '[' + attribute + '~="' + token + '"]';
+					// :where adds no specificity. Each selector keeps its own place
+					// in the cascade, including rules with !important declarations.
+					return ':is(' + base + ', :where(' + marker + ')):where(' + marker + ')' + suffix;
+				});
+				if (changed) saved.push([rule, rule.selectorText, selectors.join(',')]);
+			}
+			for (const [element, state] of marked) element.setAttribute(attribute, state.tokens.join(' '));
+			for (const [rule, , selector] of saved) rule.selectorText = selector;
 		} finally {
-			for (const [box, parent, next] of positions.reverse()) parent.insertBefore(box, next);
+			for (const probe of probes) probe.remove();
+			for (const [box, parent, next] of positions.reverse()) if (!box.parentNode) parent.insertBefore(box, next);
 		}
 		function restore() {
 			for (const [rule, selector] of saved) rule.selectorText = selector;

@@ -111,9 +111,11 @@ extension WebKitIntegrationTests {
 		.kicker + h2 { break-before: auto; font-size: 24px; }
 		section:nth-child(even) { font-size: 26px; }
 		hr + h3 { font-size: 28px; border-top: 0; }
+		tr { font-size: 16px; } tr:nth-child(even) { font-size: 30px; }
 		"""
 		let body = "<p class=\"kicker\">kicker-text</p><h2>head-selectors</h2><p>next-selectors</p>"
 			+ "<section>even-text</section><hr><h3>adjacent-text</h3><p>last-text</p>"
+			+ "<table><tbody><tr><td>first-row</td></tr><tr><td>second-row</td></tr></tbody></table>"
 		let html = chapters([("selectors", body)], filler: 300, css: css)
 		let browser = self.browser(html)
 		let webView = try await browser.loadedWebView()
@@ -130,8 +132,12 @@ extension WebKitIntegrationTests {
 			keepWithNext(971);
 			const during = JSON.stringify(read());
 			const count = document.querySelectorAll('swifttext-keep').length;
+			// Fragmenting a table must still let its rows match positional rules.
+			const table = document.querySelector('table');
+			table.deleteRow(0);
+			const liveRows = getComputedStyle(table.rows[0]).fontSize === '16px';
 			window.dispatchEvent(new Event('afterprint'));
-			return before === during && count > 0 && !document.querySelector('[data-swift-text-keep-selectors]');
+			return before === during && liveRows && count > 0 && !document.querySelector('[data-swift-text-keep-selectors]');
 		})();
 		"""
 		let preserved = try await webView.evaluateJavaScript(script) as? Bool
