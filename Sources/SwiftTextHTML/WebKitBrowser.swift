@@ -322,6 +322,7 @@ package class WebKitBrowser: NSObject, WKNavigationDelegate {
 		(function() {
 			const paperWidth = \(paperSize.width);
 			const paperHeight = \(paperSize.height);
+			\(PrintKeepWithNext.removeBoxes)
 
 			\(Self.pageMarginsScript)
 
@@ -374,7 +375,8 @@ package class WebKitBrowser: NSObject, WKNavigationDelegate {
 				return Math.max(0, Math.min(pageHeight, offset));
 			}
 
-			function fragmentTable(table, pageHeight, pageWidth) {
+			// `run` is the headings the table has to stay with, as keepWithNext() returns them.
+			function fragmentTable(table, pageHeight, pageWidth, run) {
 				const head = Array.from(table.children).find(element => element.tagName === 'THEAD');
 				const bodies = Array.from(table.children).filter(element => element.tagName === 'TBODY');
 				if (!head || bodies.length !== 1 || table.tFoot || table.dataset.swiftTextPaginated) return;
@@ -445,11 +447,19 @@ package class WebKitBrowser: NSObject, WKNavigationDelegate {
 				const previousStyle = previousElement ? getComputedStyle(previousElement) : null;
 				const followsAvoidBreakContent = previousStyle
 					&& (previousStyle.breakInside === 'avoid' || previousStyle.pageBreakInside === 'avoid');
+				// Below headings that open a page there is nothing uncertain about it.
 				const uncertainOffset = tableRect.height > pageHeight
 					&& tableRect.top > pageHeight
-					&& followsAvoidBreakContent;
-				const startsOnNewPage = uncertainOffset || measuredHeight([rows[0]], 0) > capacity + 0.5;
-				if (startsOnNewPage) {
+					&& followsAvoidBreakContent
+					&& !(run && !run.box);
+				const firstRowHeight = measuredHeight([rows[0]], 0);
+				const startsOnNewPage = uncertainOffset || firstRowHeight > capacity + 0.5;
+				// The headings go to the new page with the table, unless a page cannot
+				// hold them and its first row.
+				const keptBox = startsOnNewPage && run && run.box && run.height + firstRowHeight <= pageHeight ? run.box : null;
+				if (keptBox) {
+					capacity = pageHeight - run.height;
+				} else if (startsOnNewPage) {
 					// The first fragment retains the table's top margin, including
 					// after a forced break. Measuring probes have no margins.
 					capacity = pageHeight - Math.max(0, parseFloat(style.marginTop) || 0) * rectZoomFactor();
@@ -489,7 +499,13 @@ package class WebKitBrowser: NSObject, WKNavigationDelegate {
 						marker.style.setProperty('overflow', 'hidden', 'important');
 						marker.style.setProperty('break-before', 'page', 'important');
 						marker.style.setProperty('page-break-before', 'always', 'important');
-						parent.insertBefore(marker, anchor);
+						if (index === 0 && keptBox) {
+							keptBox.style.setProperty('margin-top', '0', 'important');
+							keptBox.dataset.swiftTextPaginated = 'true';
+							keptBox.parentNode.insertBefore(marker, keptBox);
+						} else {
+							parent.insertBefore(marker, anchor);
+						}
 					}
 					parent.insertBefore(fragment, anchor);
 				}
@@ -497,6 +513,7 @@ package class WebKitBrowser: NSObject, WKNavigationDelegate {
 			}
 
 			\(PrintTableFitting.script)
+			\(PrintKeepWithNext.script)
 
 			function prepare() {
 				const margins = pageMargins(0);
@@ -516,8 +533,9 @@ package class WebKitBrowser: NSObject, WKNavigationDelegate {
 					// AppKit rounds the printable rectangle to integral points. Leave
 					// two CSS pixels so that rounding cannot spill a fragment's last row.
 					const pageHeight = (printableHeight / 0.75 - 2) / authoredZoom * rectZoomFactor();
+					const keptRuns = keepWithNext(pageHeight);
 					for (const table of Array.from(document.querySelectorAll('table'))) {
-						fragmentTable(table, pageHeight, layoutWidth);
+						fragmentTable(table, pageHeight, layoutWidth, keptRuns.get(table));
 					}
 				} finally {
 					if (savedStyle === null) root.removeAttribute('style');
@@ -1081,6 +1099,7 @@ private class PrintOperationHelper: NSObject {
 	@MainActor
 	func run(_ operation: NSPrintOperation, outputURL: URL) async throws -> Data {
 		self.outputURL = outputURL
+		defer { Self.endPrint() }
 
 		return try await withCheckedThrowingContinuation { continuation in
 			self.continuation = continuation
@@ -1090,6 +1109,23 @@ private class PrintOperationHelper: NSObject {
 				didRun: #selector(printOperationDidRun(_:success:contextInfo:)),
 				contextInfo: nil
 			)
+		}
+	}
+
+	/// Has WebKit end the print before the web view is used again.
+	///
+	/// WebKit does so from a timer in the main run loop's default mode, some time after the operation
+	/// has finished: late on a busy machine, and not at all while a panel or a menu keeps the loop in
+	/// another mode. A print that starts earlier is taken for a part of the one before. The page gets
+	/// no `beforeprint` for it, on which `prepareTablesForPrinting(in:paperSize:)` relies.
+	///
+	/// Timers fire in the order of their dates, so WebKit's has fired when the one set here has.
+	@MainActor
+	private static func endPrint() {
+		let timer = Timer(timeInterval: 0, repeats: false) { _ in }
+		RunLoop.main.add(timer, forMode: .default)
+		while timer.isValid {
+			RunLoop.main.run(mode: .default, before: .distantPast)
 		}
 	}
 

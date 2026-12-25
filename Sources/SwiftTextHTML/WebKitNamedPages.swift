@@ -111,7 +111,10 @@ extension WebKitBrowser {
 					}
 				}
 				visit(document.body);
-				window.__stRestore = () => { for (const [parent, child, next] of removed.reverse()) parent.insertBefore(child, next); };
+				window.__stRestore = () => {
+					\(PrintKeepWithNext.removeBoxes)
+					for (const [parent, child, next] of removed.reverse()) parent.insertBefore(child, next);
+				};
 				const media = 'img,svg,canvas,video,hr,table,iframe,object';
 				return JSON.stringify({ name: \(isRun ? "runs[\(index)].name" : "null"), hasContent: !!document.body.textContent.trim() || !!document.body.querySelector(media) });
 			})();
