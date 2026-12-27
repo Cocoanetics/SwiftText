@@ -145,8 +145,8 @@ struct BodyParagraph {
 	/// CSS padding above the paragraph and the margins inside it, which don't collapse with
 	/// the space above. ``PagesBlockLayout`` adds it to `spaceBefore` before writing.
 	var paddingBefore: Float?
-	/// Whether the paragraph stays on its page although its style starts a new one.
-	var suppressesPageBreak: Bool = false
+	/// Whether the paragraph starts a new page, where that differs from its style.
+	var pageBreakBefore: Bool?
 	/// An alignment (`ParagraphStylePropertiesArchive.alignment`) other than the style's own.
 	var alignment: UInt64?
 	/// The title-page style (`::: subtitle`) of a paragraph that isn't a heading.
@@ -333,38 +333,37 @@ final class BodyObjectRegistry {
 	/// everything else, including the parent's identifier for the reader unless it is
 	/// given an `identifier` of its own).
 	func spacedStyle(_ parent: UInt64, spaceBefore: Float?, spaceAfter: Float?, alignment: UInt64? = nil, identifier: String? = nil,
-	                 suppressesPageBreak: Bool = false) -> UInt64 {
+	                 pageBreakBefore: Bool? = nil) -> UInt64 {
 		let key = SpacedKey(parent: parent, spaceBefore: spaceBefore, spaceAfter: spaceAfter, alignment: alignment, identifier: identifier,
-		                    suppressesPageBreak: suppressesPageBreak)
+		                    pageBreakBefore: pageBreakBefore)
 		if let cached = spacedCache[key] { return cached }
 		let id = nextID
 		nextID += 1
 		synthesizedObjects.append(IWAObject(identifier: id, type: 2022, payload: PagesBodySerializer.spacedVariationPayload(
 			parent: parent, spaceBefore: spaceBefore, spaceAfter: spaceAfter, alignment: alignment, identifier: identifier,
-			suppressesPageBreak: suppressesPageBreak)))
+			pageBreakBefore: pageBreakBefore)))
 		spacedCache[key] = id
 		return id
 	}
 
-	private struct SpacedKey: Hashable {
-		var parent: UInt64, spaceBefore: Float?, spaceAfter: Float?, alignment: UInt64?, identifier: String?, suppressesPageBreak: Bool
-	}
+	private struct SpacedKey: Hashable { var parent: UInt64, spaceBefore: Float?, spaceAfter: Float?, alignment: UInt64?, identifier: String?, pageBreakBefore: Bool? }
 
 	/// The style of the hairline paragraph between two adjacent alert boxes: Body in
 	/// hairline type with no spacing (a variation, so it inherits Body's identity). With
-	/// `spaceAfter` it is the space above the document's first paragraph.
-	func separatorStyle(spaceAfter: Float = 0) -> UInt64 {
-		if let separatorID = separatorIDs[spaceAfter] { return separatorID }
+	/// `spaceAfter` it is the space above a paragraph at the top of a page.
+	func separatorStyle(spaceAfter: Float = 0, pageBreakBefore: Bool? = nil) -> UInt64 {
+		let key = SpacedKey(parent: PagesStyleID.body, spaceBefore: 0, spaceAfter: spaceAfter, alignment: nil, identifier: nil, pageBreakBefore: pageBreakBefore)
+		if let separatorID = separatorIDs[key] { return separatorID }
 		let id = nextID
 		nextID += 1
-		var payload = PagesBodySerializer.spacedVariationPayload(parent: PagesStyleID.body, spaceBefore: 0, spaceAfter: spaceAfter)
+		var payload = PagesBodySerializer.spacedVariationPayload(parent: PagesStyleID.body, spaceBefore: 0, spaceAfter: spaceAfter, pageBreakBefore: pageBreakBefore)
 		payload = PagesBodySerializer.settingFontSize(in: payload, points: PagesBoxLayout.hairlineFontSize)
 		synthesizedObjects.append(IWAObject(identifier: id, type: 2022, payload: payload))
-		separatorIDs[spaceAfter] = id
+		separatorIDs[key] = id
 		return id
 	}
 
-	private var separatorIDs: [Float: UInt64] = [:]
+	private var separatorIDs: [SpacedKey: UInt64] = [:]
 	private var spacedCache: [SpacedKey: UInt64] = [:]
 
 	/// The highest synthesized identifier (for bumping the package's id high-water mark).
@@ -459,7 +458,7 @@ enum PagesBodySerializer {
 				let alignment = paragraph.alignment != nil || paragraph.listStyle == nil || paragraph.isRule
 					? paragraph.alignment : registry.listItemAlignment(ordered: paragraph.listStyle == PagesStyleID.numberedList)
 				if paragraph.isSeparator {
-					styleID = registry.separatorStyle(spaceAfter: paragraph.spaceAfter ?? 0)
+					styleID = registry.separatorStyle(spaceAfter: paragraph.spaceAfter ?? 0, pageBreakBefore: paragraph.pageBreakBefore)
 				} else if paragraph.titlePageRole == .title, !paragraph.blockQuote {
 					// Title itself reads back as a heading, so a paragraph gets a named variation.
 					let own = PagesTitlePageRole.title.appearance.alignment.pagesValue
@@ -467,7 +466,7 @@ enum PagesBodySerializer {
 					                               alignment: alignment ?? own, identifier: PagesTitlePageRole.title.styleIdentifier)
 				} else if paragraph.spaceBefore != nil || paragraph.spaceAfter != nil || alignment != nil {
 					styleID = registry.spacedStyle(base, spaceBefore: paragraph.spaceBefore, spaceAfter: paragraph.spaceAfter, alignment: alignment,
-					                               suppressesPageBreak: paragraph.suppressesPageBreak)
+					                               pageBreakBefore: paragraph.pageBreakBefore)
 				} else {
 					styleID = base
 				}
@@ -786,7 +785,7 @@ enum PagesBodySerializer {
 	/// A paragraph-style variation of `parent` whose only changes are `space_before`
 	/// (#21), `space_after` (#20) and/or `alignment` (#1).
 	static func spacedVariationPayload(parent: UInt64, spaceBefore: Float?, spaceAfter: Float?, alignment: UInt64? = nil, identifier: String? = nil,
-	                                   suppressesPageBreak: Bool = false) -> [UInt8] {
+	                                   pageBreakBefore: Bool? = nil) -> [UInt8] {
 		var parentReference = ProtobufWriter()
 		parentReference.varintField(1, parent)
 		var stylesheetReference = ProtobufWriter()
@@ -798,7 +797,7 @@ enum PagesBodySerializer {
 		styleSuper.messageField(5, stylesheetReference.bytes)
 		var paraProperties = ProtobufWriter()
 		if let alignment { paraProperties.varintField(1, alignment) }                    // alignment
-		if suppressesPageBreak { paraProperties.varintField(14, 0) }                     // page_break_before
+		if let pageBreakBefore { paraProperties.varintField(14, pageBreakBefore ? 1 : 0) }  // page_break_before
 		if let spaceAfter { paraProperties.fixed32Field(20, spaceAfter.bitPattern) }    // space_after
 		if let spaceBefore { paraProperties.fixed32Field(21, spaceBefore.bitPattern) }  // space_before
 		var archive = ProtobufWriter()

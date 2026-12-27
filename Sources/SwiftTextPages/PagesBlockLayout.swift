@@ -83,25 +83,32 @@ struct PagesBlockLayout {
 	/// Turns the laid-out spacing into what Pages draws, once every other spacing is set
 	/// (``PagesBoxLayout``). `pageBreakStyle` is the heading style that starts a new page.
 	static func resolvingSpace(of input: [BodyParagraph], pageBreakStyle: UInt64?) -> [BodyParagraph] {
-		var paragraphs = input
+		var paragraphs = [BodyParagraph]()
 		// Pages draws the larger of the space after a paragraph and the space before the
 		// next one. Padding comes on top of that gap, so it has to contain the gap.
-		for index in paragraphs.indices {
-			guard let padding = paragraphs[index].paddingBefore else { continue }
-			var gap = paragraphs[index].spaceBefore ?? 0
-			if index > 0 {
-				let previous = paragraphs[index - 1]
-				gap = max(gap, previous.callout?.spaceAfter ?? previous.spaceAfter ?? PagesWriter.baseSpacing(of: previous).after)
+		//
+		// At the top of a page it drops the space before. The space above the document's first
+		// paragraph and above headings that start a page — a title moved down the page — goes
+		// into the space after an empty hairline paragraph, which then starts the page itself.
+		for var paragraph in input {
+			let startsPage = paragraph.paragraphStyle == pageBreakStyle
+			if let padding = paragraph.paddingBefore {
+				var gap = paragraph.spaceBefore ?? 0
+				if !startsPage, let previous = paragraphs.last {
+					gap = max(gap, previous.callout?.spaceAfter ?? previous.spaceAfter ?? PagesWriter.baseSpacing(of: previous).after)
+				}
+				paragraph.spaceBefore = gap + padding
+				paragraph.paddingBefore = nil
 			}
-			paragraphs[index].spaceBefore = gap + padding
-			paragraphs[index].paddingBefore = nil
+			if startsPage || paragraphs.isEmpty, !paragraph.isRule, let space = paragraph.spaceBefore, space > 0 {
+				var hairline = BodyParagraph(text: "", paragraphStyle: PagesStyleID.body, isSeparator: true, spaceAfter: space)
+				// Nothing to break from at the top of the document.
+				if startsPage, !paragraphs.isEmpty { hairline.pageBreakBefore = true }
+				if startsPage { paragraph.pageBreakBefore = false }
+				paragraphs.append(hairline)
+			}
+			paragraphs.append(paragraph)
 		}
-		// Pages drops a paragraph's space before at the top of a page, so the space above the
-		// document's first paragraph — a title moved down the page — goes into the space after
-		// an empty hairline paragraph ahead of it.
-		guard let first = paragraphs.first, !first.isRule, let space = first.spaceBefore, space > 0 else { return paragraphs }
-		// The heading now follows the hairline: its style's page break would leave page 1 blank.
-		paragraphs[0].suppressesPageBreak = first.paragraphStyle == pageBreakStyle
-		return [BodyParagraph(text: "", paragraphStyle: PagesStyleID.body, isSeparator: true, spaceAfter: space)] + paragraphs
+		return paragraphs
 	}
 }

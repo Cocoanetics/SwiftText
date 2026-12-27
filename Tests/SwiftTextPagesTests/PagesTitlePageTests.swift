@@ -162,10 +162,28 @@ struct PagesTitlePageTests {
 		let written = try write("\(marker) Preface {.opening}\n\n\(marker) Next", css: ".opening { margin-top: 3cm }", pageBreakBeforeHeadingLevel: level)
 		let styles = try written.paragraphStyles()
 		#expect(styles.count == 3)
+		#expect(styles[0].paraProperties?.pageBreakBefore != true)
 		#expect(styles[1].paraProperties?.pageBreakBefore == false)
 		#expect(styles[1].super?.parent?.identifier == PagesStyleID.heading(level: level))
 		#expect(styles[2].paraProperties?.pageBreakBefore == true)
 		#expect(written.file.document.paragraphs.map(\.headingLevel) == [nil, min(level, 4), min(level, 4)])
+	}
+
+	@Test("Space above a later heading that starts a page survives the top of that page", arguments: [
+		(".opening { margin-top: 90pt }", 90), (".opening { padding-top: 90pt }", 108)       // plus Heading 1's own 18pt
+	] as [(String, Float)])
+	func spaceAboveLaterPageBreak(css: String, space: Float) throws {
+		let source = "# One\n\nText\n\n::: opening\n# Two\n:::\n\n# Three"
+		let written = try write(source, css: css, pageBreakBeforeHeadingLevel: 1)
+		let styles = try written.paragraphStyles()
+		try #require(styles.count == 5)
+		// The hairline starts the page and carries the space; the heading follows it there.
+		#expect(styles[2].paraProperties?.pageBreakBefore == true)
+		#expect(styles[2].paraProperties?.spaceAfter == space)
+		#expect(styles[3].paraProperties?.pageBreakBefore == false)
+		#expect(styles[3].super?.parent?.identifier == PagesStyleID.heading1)
+		#expect(styles[4].paraProperties?.pageBreakBefore == true)
+		#expect(written.file.markdown() == "# One\n\nText\n\n# Two\n\n# Three")
 	}
 
 	@Test("Space above the first paragraph survives the top of the page")

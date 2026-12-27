@@ -196,10 +196,10 @@ on the paragraph, so they stay editable in Pages. Alert boxes and rules keep the
 layout, and divs inside list items are not styled.
 
 Pages drops a paragraph's space before at the top of a page. The space above the first
-paragraph of the document therefore also goes into the space after an empty hairline
-paragraph ahead of it, which the reader skips. If that paragraph is a heading whose style
-starts a new page (`--page-break-before`), its variation turns the break off, so page 1 is not
-left blank. The space above later headings that start a page is still dropped.
+paragraph of the document, and above headings that start a page (`--page-break-before`),
+therefore also goes into the space after an empty hairline paragraph ahead of it, which the
+reader skips. Such a heading's variation turns its style's page break off, and the hairline
+starts the page instead (except at the top of the document, so page 1 is not left blank).
 
 **Title-page styles.** Paragraphs in `::: title`, `subtitle`, `series`, `author` and
 `copyright` divs, and a `# … {.title}` heading, are set in the paragraph styles Title,
