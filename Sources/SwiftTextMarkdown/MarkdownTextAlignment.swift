@@ -18,6 +18,17 @@ public struct MarkdownTextAlignment: Sendable, Equatable {
 	/// A horizontal text alignment.
 	public enum Alignment: String, Sendable, Equatable {
 		case left, center, right, justify
+
+		/// A `text-align` value; `start` and `end` read as `left` and `right`.
+		init?(css value: String) {
+			switch value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+			case "left", "start": self = .left
+			case "right", "end": self = .right
+			case "center": self = .center
+			case "justify", "justify-all": self = .justify
+			default: return nil
+			}
+		}
 	}
 
 	/// The alignment of body paragraphs, or `nil` to keep the writer's default.
@@ -79,14 +90,7 @@ public struct MarkdownTextAlignment: Sendable, Equatable {
 			var value = String(declaration[declaration.index(after: colon)...])
 			let importance = value.range(of: #"!\s*important\s*$"#, options: [.regularExpression, .caseInsensitive])
 			if let importance { value.removeSubrange(importance) }
-			let alignment: Alignment
-			switch value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
-			case "left", "start": alignment = .left
-			case "right", "end": alignment = .right
-			case "center": alignment = .center
-			case "justify", "justify-all": alignment = .justify
-			default: continue
-			}
+			guard let alignment = Alignment(css: value) else { continue }
 			result.append((alignment, importance != nil))
 		}
 		return result
