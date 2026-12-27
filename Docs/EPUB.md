@@ -131,9 +131,12 @@ wrapper carries `role="img"` and `aria-label="Cover: <title>"`.
 
 Image attributes emit `id`, `class`, `width` and `height` on `<img>`. Fenced divs
 become `<div>` in HTML, EPUB and PDF, with Markdown parsed inside; `::: centre`
-is shorthand for `::: {.centre}`, and divs can nest. Pages and DOCX keep the
-content and images while consuming the attributes and div fences, without
-applying CSS classes or image dimensions. Code examples remain literal.
+is shorthand for `::: {.centre}`, and divs can nest. DOCX keeps the content and
+images while consuming the attributes and div fences, without applying CSS
+classes or image dimensions. Pages applies image widths, the alignment and the
+space above that `--css` gives classes, and its title-page styles (see
+[PAGES_WRITING.md](PAGES_WRITING.md#title-pages-and-block-layout)). Code
+examples remain literal.
 
 ## Library
 

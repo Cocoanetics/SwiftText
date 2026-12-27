@@ -39,8 +39,8 @@ output is the input's name with `.html`. HTML input isn't accepted; use `pdf`.
   whose printed numbers must survive; ids without a number keep the running one.
 - `--link-citations` makes `[n]` references clickable to the list item that
   starts with `[n]`.
-- `--css style.css` appends custom CSS (HTML, PDF, EPUB). DOCX and Pages take
-  only its alert-box colours.
+- `--css style.css` appends custom CSS (HTML, PDF, EPUB). DOCX takes
+  only its alert-box colours; Pages also text alignment and the layout of classes.
 
 ### Books
 
@@ -71,6 +71,13 @@ output is the input's name with `.html`. HTML input isn't accepted; use `pdf`.
 `-o report.pages` writes a single-file Pages document that opens and edits in
 Pages. `--package` writes a directory bundle instead. Reading it back
 with `swifttext pages report.pages -m` gives the Markdown again.
+
+- `![](logo.png){width=25%}` sets an image's width: percent of the text width,
+  pixels (`120`, `120px`) or `pt`, `pc`, `in`, `cm`, `mm`, `q`.
+- `# Title {.title}` and `::: subtitle`, `::: series`, `::: author` and
+  `::: copyright` divs use editable title-page paragraph styles.
+- With `--css`, classes set a block's `text-align`, `margin-top` and
+  `padding-top` (`::: centre`), and the `color` of the title-page styles.
 
 ### PDF engines
 
