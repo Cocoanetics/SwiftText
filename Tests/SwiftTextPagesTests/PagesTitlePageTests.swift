@@ -54,14 +54,14 @@ struct PagesTitlePageTests {
 		}
 	}
 
-	private func write(_ markdown: String, css: String? = nil, styles: MarkdownBlockStyles? = nil, image: Data? = nil,
+	private func write(_ markdown: String, css: String? = nil, styles: MarkdownBlockStyles? = nil, image: Data? = nil, pageBreakBeforeHeadingLevel: Int? = nil,
 	                   packaging: MarkdownToPages.Packaging = .singleFile) throws -> Written {
 		let directory = FileManager.default.temporaryDirectory.appendingPathComponent("titlepage-\(UUID().uuidString)")
 		try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
 		defer { try? FileManager.default.removeItem(at: directory) }
 		try image?.write(to: directory.appendingPathComponent("pic.png"))
 		let url = directory.appendingPathComponent("doc.pages")
-		try MarkdownToPages.convert(markdown, to: url, packaging: packaging, baseURL: directory,
+		try MarkdownToPages.convert(markdown, to: url, packaging: packaging, baseURL: directory, pageBreakBeforeHeadingLevel: pageBreakBeforeHeadingLevel,
 		                            blockStyles: styles ?? css.map(MarkdownBlockStyles.init(css:)) ?? .none)
 		var written = Written(file: try PagesFile(url: url))
 		for entry in try IWAContainer.entries(at: url, prefix: "Index/", suffix: ".iwa") {
@@ -92,6 +92,14 @@ struct PagesTitlePageTests {
 		#expect(abs(size.height - expected / 2) < 0.01)
 		#expect(written.dataFiles == [image])
 		#expect(written.file.markdown() == "![](pic.png)")
+	}
+
+	@Test("An image in an alert box keeps its width")
+	func widthInAlert() throws {
+		let written = try write("> [!NOTE] Title\n> Text\n>\n> ![](pic.png){width=25%}", image: png(width: 480, height: 240))
+		#expect(written.imageSizes().map(\.width) == [PagesImageBuilder.columnWidth / 4])
+		#expect(written.file.plainText().contains("Text"))
+		#expect(!written.file.markdown().contains("{"))
 	}
 
 	@Test("An image placed at several widths is still registered once")
@@ -125,14 +133,39 @@ struct PagesTitlePageTests {
 	@Test("Space above a div goes above its first block; margins collapse, padding adds")
 	func spaceBefore() {
 		func spaces(_ css: String) -> [Float?] {
-			MarkdownToPages.paragraphs("Text\n\n::: outer\n## Heading {.x}\n\nMore\n:::", blockStyles: MarkdownBlockStyles(css: css)).map(\.spaceBefore)
+			let paragraphs = MarkdownToPages.paragraphs("Text\n\n::: outer\n## Heading {.x}\n\nMore\n:::", blockStyles: MarkdownBlockStyles(css: css))
+			return PagesBlockLayout.resolvingSpace(of: paragraphs, pageBreakStyle: nil).map(\.spaceBefore)
 		}
 		#expect(spaces(".outer { margin-top: 100pt }") == [nil, 100, nil])
 		#expect(spaces(".outer { margin-top: 10pt }") == [nil, 16, nil])      // Heading 2's own space
-		#expect(spaces(".outer { padding-top: 100pt }") == [nil, 116, nil])
+		#expect(spaces(".outer { padding-top: 100pt }") == [nil, 124, nil])   // Body's 8pt + 100 + 16
+		#expect(spaces(".outer { margin-top: 20pt; padding-top: 100pt }") == [nil, 136, nil])
 		#expect(spaces(".outer { margin: 2em 0 }") == [nil, 22, nil])
 		#expect(spaces(".x { margin-top: 2em }") == [nil, 36, nil])           // of the heading's 18pt
 		#expect(spaces("h2, p { margin-top: 90pt }") == [nil, nil, nil])
+	}
+
+	@Test("Padding is added to the space after whatever comes before", arguments: [
+		("Text", 8), ("::: series\nSeries\n:::", 24), ("---", nil), ("> [!NOTE]\n> Box", nil)
+	] as [(String, Float?)])
+	func paddingAfter(previous: String, spaceAfter: Float?) throws {
+		let styles = try write("\(previous)\n\n::: box\nMore\n:::", css: ".box { padding-top: 8pt }").paragraphStyles()
+		let above = try #require(styles.dropLast().last?.paraProperties?.spaceAfter)
+		if let spaceAfter { #expect(above == spaceAfter) }
+		// Pages draws the larger of the two.
+		#expect(abs(try #require(styles.last?.paraProperties?.spaceBefore) - (above + 8)) < 0.001)
+	}
+
+	@Test("Space above an opening heading that starts a page leaves no blank page", arguments: [1, 5])
+	func spaceAboveOpeningPageBreak(level: Int) throws {
+		let marker = String(repeating: "#", count: level)
+		let written = try write("\(marker) Preface {.opening}\n\n\(marker) Next", css: ".opening { margin-top: 3cm }", pageBreakBeforeHeadingLevel: level)
+		let styles = try written.paragraphStyles()
+		#expect(styles.count == 3)
+		#expect(styles[1].paraProperties?.pageBreakBefore == false)
+		#expect(styles[1].super?.parent?.identifier == PagesStyleID.heading(level: level))
+		#expect(styles[2].paraProperties?.pageBreakBefore == true)
+		#expect(written.file.document.paragraphs.map(\.headingLevel) == [nil, min(level, 4), min(level, 4)])
 	}
 
 	@Test("Space above the first paragraph survives the top of the page")

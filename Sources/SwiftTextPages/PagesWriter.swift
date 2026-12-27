@@ -48,7 +48,9 @@ public final class PagesWriter {
 		// which also adds each box's end paragraph — so this runs before anything that
 		// indexes paragraphs (tables, images).
 		let fontSize = try bodyFontSize()
-		let inputParagraphs = PagesBoxLayout.apply(to: Self.keepingSpaceAtTop(inputParagraphs), fontSize: fontSize, baseSpacing: Self.baseSpacing(of:))
+		let inputParagraphs = PagesBlockLayout.resolvingSpace(
+			of: PagesBoxLayout.apply(to: inputParagraphs, fontSize: fontSize, baseSpacing: Self.baseSpacing(of:)),
+			pageBreakStyle: pageBreakBeforeHeadingLevel.map(PagesStyleID.heading(level:)))
 		let titlePageStyles = PagesTitlePageStyles(paragraphs: inputParagraphs)
 
 		// Native tables: build the object set for every table paragraph and inject it
@@ -414,14 +416,6 @@ public final class PagesWriter {
 	/// The font size this writer gives a style, or `nil` where it keeps the body size.
 	static func fontSize(ofStyle style: UInt64) -> Float? {
 		style == PagesStyleID.heading4 ? 13 : stylesheet.first { $0.id == style }?.fontSize
-	}
-
-	/// Pages drops a paragraph's space before at the top of a page (see ``PagesBoxLayout``),
-	/// so a stylesheet's space above the document's first paragraph — a title moved down the
-	/// page — goes into the space after an empty hairline paragraph ahead of it.
-	private static func keepingSpaceAtTop(_ paragraphs: [BodyParagraph]) -> [BodyParagraph] {
-		guard let first = paragraphs.first, let space = first.spaceBefore, space > 0 else { return paragraphs }
-		return [BodyParagraph(text: "", paragraphStyle: PagesStyleID.body, isSeparator: true, spaceAfter: space)] + paragraphs
 	}
 
 	/// The identifier of the document body's text storage: the root

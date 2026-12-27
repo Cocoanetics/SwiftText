@@ -373,7 +373,8 @@ private struct BlockVisitor: MarkupVisitor {
 			))
 			calloutKind = alert.kind
 			defer { calloutKind = nil }
-			for child in alert.body { visit(child) }
+			// The body as written, so that its images keep their widths.
+			for child in MarkdownAlertBlock.detect(in: blockQuote)?.body ?? alert.body { visit(child) }
 			return
 		}
 		if calloutKind != nil {

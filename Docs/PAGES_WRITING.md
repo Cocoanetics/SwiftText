@@ -188,14 +188,18 @@ Without a width an image is one point per pixel.
 **Alignment and space above.** `MarkdownBlockStyles` reads `text-align`, `margin-top` and
 `padding-top` (and the `margin` / `padding` shorthands) from the stylesheet's rules with
 type, class and descendant selectors, and applies them as CSS does: alignment is inherited
-from the nearest element that declares it, margins collapse, padding adds. Without a
+from the nearest element that declares it, margins collapse, padding adds. Pages itself
+collapses all paragraph spacing, so space before a padded block includes the space after the
+paragraph above it. Without a
 stylesheet a class such as `.centre` means nothing, as in the PDF. The values are overrides
 on the paragraph, so they stay editable in Pages. Alert boxes and rules keep their own
 layout, and divs inside list items are not styled.
 
 Pages drops a paragraph's space before at the top of a page. The space above the first
 paragraph of the document therefore also goes into the space after an empty hairline
-paragraph ahead of it, which the reader skips.
+paragraph ahead of it, which the reader skips. If that paragraph is a heading whose style
+starts a new page (`--page-break-before`), its variation turns the break off, so page 1 is not
+left blank. The space above later headings that start a page is still dropped.
 
 **Title-page styles.** Paragraphs in `::: title`, `subtitle`, `series`, `author` and
 `copyright` divs, and a `# … {.title}` heading, are set in the paragraph styles Title,
