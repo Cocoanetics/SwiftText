@@ -156,6 +156,29 @@ struct PagesImageTests {
 		#expect(try Data(contentsOf: try #require(extracted.first)) == PagesImageTests.onePixelPNG)
 	}
 
+	@Test("An image used more than once is registered once (Pages aborts on duplicate digests)")
+	func repeatedImageSharesOneMediaEntry() throws {
+		let dir = FileManager.default.temporaryDirectory.appendingPathComponent("img-\(UUID().uuidString)")
+		try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+		defer { try? FileManager.default.removeItem(at: dir) }
+		// The same file twice, plus a copy of it under another name.
+		try PagesImageTests.onePixelPNG.write(to: dir.appendingPathComponent("pic.png"))
+		try PagesImageTests.onePixelPNG.write(to: dir.appendingPathComponent("copy.png"))
+		let out = dir.appendingPathComponent("doc.pages")
+
+		try MarkdownToPages.convert("![](pic.png)\n\nText\n\n![](pic.png)\n\n![](copy.png)\n", to: out, baseURL: dir)
+
+		#expect(try IWAContainer.entries(at: out, prefix: "Data/").count == 1)
+		let metadata = try #require(try IWAContainer.entries(at: out, prefix: "Index/Metadata.iwa").first)
+		let package = try #require(try IWAArchive.objects(from: metadata.data).first { $0.type == 11006 })
+		let digests = ProtobufMessage(package.payload).messages(4).compactMap { $0.bytes(2) }
+		#expect(Set(digests).count == digests.count)
+
+		// Every placement still shows the image.
+		let markdown = try PagesFile(url: out).markdown()
+		#expect(markdown.components(separatedBy: "![](pic.png)").count - 1 == 3)
+	}
+
 	@Test("Inline images are scaled to the column width, then to one page's height")
 	func imageDisplaySizeFitsThePage() throws {
 		/// The header of a PNG of the given size (all `ImageDimensions` reads).
