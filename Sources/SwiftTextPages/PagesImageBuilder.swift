@@ -29,7 +29,7 @@ enum PagesImageBuilder {
         let attachmentIDs: [UInt64]
         /// New objects (image drawable + attachment) to append to `Index/Document.iwa`.
         let objects: [IWAObject]
-        /// `Data/<name>` file entries to add to the package.
+        /// `Data/<name>` file entries to add to the package, one per distinct file.
         let dataFiles: [(path: String, bytes: [UInt8])]
         /// `TSP.DataInfo` payloads to register in `PackageMetadata` (`#4`).
         let dataInfos: [[UInt8]]
@@ -60,9 +60,11 @@ enum PagesImageBuilder {
         var attachmentIDs = [UInt64]()
         var nextObject = objectBase
         var nextData = dataBase
+        // Pages keys its media registry by digest and aborts on opening a document that
+        // registers the same digest twice, so an image placed repeatedly shares one entry.
+        var dataIDByDigest = [[UInt8]: UInt64]()
 
-        for (i, input) in inputs.enumerated() {
-            let dataID = nextData; nextData += 1
+        for input in inputs {
             let imageID = nextObject; nextObject += 1
             let attachmentID = nextObject; nextObject += 1
 
@@ -76,11 +78,19 @@ enum PagesImageBuilder {
                 dispH = maxDisplayHeight
             }
 
-            // Media file + its registry entry.
-            let onDisk = "\(input.baseName)-\(dataID).\(input.pathExtension)"
-            let preferred = "\(input.baseName).\(input.pathExtension)"
-            dataFiles.append((path: "Data/\(onDisk)", bytes: input.bytes))
-            dataInfos.append(dataInfo(dataID: dataID, sha1: SHA1.hash(input.bytes), preferred: preferred, onDisk: onDisk))
+            // Media file + its registry entry, unless the same bytes are already registered.
+            let digest = SHA1.hash(input.bytes)
+            let dataID: UInt64
+            if let registered = dataIDByDigest[digest] {
+                dataID = registered
+            } else {
+                dataID = nextData; nextData += 1
+                dataIDByDigest[digest] = dataID
+                let onDisk = "\(input.baseName)-\(dataID).\(input.pathExtension)"
+                let preferred = "\(input.baseName).\(input.pathExtension)"
+                dataFiles.append((path: "Data/\(onDisk)", bytes: input.bytes))
+                dataInfos.append(dataInfo(dataID: dataID, sha1: digest, preferred: preferred, onDisk: onDisk))
+            }
 
             objects.append(IWAObject(identifier: imageID, type: 3005,
                                      payload: imageArchive(dataID: dataID, bodyStorageID: bodyStorageID,
@@ -88,7 +98,6 @@ enum PagesImageBuilder {
             objects.append(IWAObject(identifier: attachmentID, type: 2003,
                                      payload: attachmentArchive(drawableID: imageID)))
             attachmentIDs.append(attachmentID)
-            _ = i
         }
         return Artifacts(attachmentIDs: attachmentIDs, objects: objects, dataFiles: dataFiles,
                          dataInfos: dataInfos, maxObjectID: nextObject - 1)
