@@ -142,6 +142,12 @@ struct BodyParagraph {
 	/// variation of its style that changes only these. `nil` keeps the style's own.
 	var spaceBefore: Float?
 	var spaceAfter: Float?
+	/// An alignment (`ParagraphStylePropertiesArchive.alignment`) other than the style's own.
+	var alignment: UInt64?
+	/// The title-page style (`::: subtitle`) of a paragraph that isn't a heading.
+	var titlePageRole: PagesTitlePageRole?
+	/// The colour (`RRGGBB`) a stylesheet gives the paragraph's title-page style.
+	var textColor: String?
 
 	/// An alert paragraph: its kind (`"note"`, `"warning"`, …), its role in the box and
 	/// the spacing the box layout gave it. Each distinct role is one style variation.
@@ -170,6 +176,8 @@ struct BodyParagraph {
 	struct ImageRef {
 		var source: String
 		var alt: String
+		/// The `{width=…}` it is drawn at; `nil` for its natural size.
+		var width: MarkdownLength?
 	}
 	/// Native footnote references anchored in this paragraph: a paragraph-relative UTF-16
 	/// offset plus the note text. The writer builds the footnote objects and the body's
@@ -317,34 +325,36 @@ final class BodyObjectRegistry {
 	}
 
 	/// A variation of `parent` that only changes its spacing and/or alignment (inheriting
-	/// everything else, including the parent's identifier for the reader).
-	func spacedStyle(_ parent: UInt64, spaceBefore: Float?, spaceAfter: Float?, alignment: UInt64? = nil) -> UInt64 {
-		let key = SpacedKey(parent: parent, spaceBefore: spaceBefore, spaceAfter: spaceAfter, alignment: alignment)
+	/// everything else, including the parent's identifier for the reader unless it is
+	/// given an `identifier` of its own).
+	func spacedStyle(_ parent: UInt64, spaceBefore: Float?, spaceAfter: Float?, alignment: UInt64? = nil, identifier: String? = nil) -> UInt64 {
+		let key = SpacedKey(parent: parent, spaceBefore: spaceBefore, spaceAfter: spaceAfter, alignment: alignment, identifier: identifier)
 		if let cached = spacedCache[key] { return cached }
 		let id = nextID
 		nextID += 1
 		synthesizedObjects.append(IWAObject(identifier: id, type: 2022, payload: PagesBodySerializer.spacedVariationPayload(
-			parent: parent, spaceBefore: spaceBefore, spaceAfter: spaceAfter, alignment: alignment)))
+			parent: parent, spaceBefore: spaceBefore, spaceAfter: spaceAfter, alignment: alignment, identifier: identifier)))
 		spacedCache[key] = id
 		return id
 	}
 
-	private struct SpacedKey: Hashable { var parent: UInt64; var spaceBefore: Float?; var spaceAfter: Float?; var alignment: UInt64? }
+	private struct SpacedKey: Hashable { var parent: UInt64; var spaceBefore: Float?; var spaceAfter: Float?; var alignment: UInt64?; var identifier: String? }
 
 	/// The style of the hairline paragraph between two adjacent alert boxes: Body in
-	/// hairline type with no spacing (a variation, so it inherits Body's identity).
-	func separatorStyle() -> UInt64 {
-		if let separatorID { return separatorID }
+	/// hairline type with no spacing (a variation, so it inherits Body's identity). With
+	/// `spaceAfter` it is the space above the document's first paragraph.
+	func separatorStyle(spaceAfter: Float = 0) -> UInt64 {
+		if let separatorID = separatorIDs[spaceAfter] { return separatorID }
 		let id = nextID
 		nextID += 1
-		var payload = PagesBodySerializer.spacedVariationPayload(parent: PagesStyleID.body, spaceBefore: 0, spaceAfter: 0)
+		var payload = PagesBodySerializer.spacedVariationPayload(parent: PagesStyleID.body, spaceBefore: 0, spaceAfter: spaceAfter)
 		payload = PagesBodySerializer.settingFontSize(in: payload, points: PagesBoxLayout.hairlineFontSize)
 		synthesizedObjects.append(IWAObject(identifier: id, type: 2022, payload: payload))
-		separatorID = id
+		separatorIDs[spaceAfter] = id
 		return id
 	}
 
-	private var separatorID: UInt64?
+	private var separatorIDs: [Float: UInt64] = [:]
 	private var spacedCache: [SpacedKey: UInt64] = [:]
 
 	/// The highest synthesized identifier (for bumping the package's id high-water mark).
@@ -433,12 +443,18 @@ enum PagesBodySerializer {
 			if let role = paragraph.callout {
 				styleID = registry.calloutStyle(role)
 			} else {
-				let base = paragraph.isRule ? PagesStyleID.rule : (paragraph.blockQuote ? PagesStyleID.blockQuote : paragraph.paragraphStyle)
+				let base = paragraph.isRule ? PagesStyleID.rule
+					: paragraph.blockQuote ? PagesStyleID.blockQuote : paragraph.titlePageRole?.styleID ?? paragraph.paragraphStyle
 				// A list item aligned unlike body paragraphs (CSS `li` vs `p`).
-				let alignment = paragraph.listStyle == nil || paragraph.isRule
-					? nil : registry.listItemAlignment(ordered: paragraph.listStyle == PagesStyleID.numberedList)
+				let alignment = paragraph.alignment != nil || paragraph.listStyle == nil || paragraph.isRule
+					? paragraph.alignment : registry.listItemAlignment(ordered: paragraph.listStyle == PagesStyleID.numberedList)
 				if paragraph.isSeparator {
-					styleID = registry.separatorStyle()
+					styleID = registry.separatorStyle(spaceAfter: paragraph.spaceAfter ?? 0)
+				} else if paragraph.titlePageRole == .title, !paragraph.blockQuote {
+					// Title itself reads back as a heading, so a paragraph gets a named variation.
+					let own = PagesTitlePageRole.title.appearance.alignment.pagesValue
+					styleID = registry.spacedStyle(base, spaceBefore: paragraph.spaceBefore, spaceAfter: paragraph.spaceAfter,
+					                               alignment: alignment ?? own, identifier: PagesTitlePageRole.title.styleIdentifier)
 				} else if paragraph.spaceBefore != nil || paragraph.spaceAfter != nil || alignment != nil {
 					styleID = registry.spacedStyle(base, spaceBefore: paragraph.spaceBefore, spaceAfter: paragraph.spaceAfter, alignment: alignment)
 				} else {
@@ -758,12 +774,13 @@ enum PagesBodySerializer {
 
 	/// A paragraph-style variation of `parent` whose only changes are `space_before`
 	/// (#21), `space_after` (#20) and/or `alignment` (#1).
-	static func spacedVariationPayload(parent: UInt64, spaceBefore: Float?, spaceAfter: Float?, alignment: UInt64? = nil) -> [UInt8] {
+	static func spacedVariationPayload(parent: UInt64, spaceBefore: Float?, spaceAfter: Float?, alignment: UInt64? = nil, identifier: String? = nil) -> [UInt8] {
 		var parentReference = ProtobufWriter()
 		parentReference.varintField(1, parent)
 		var stylesheetReference = ProtobufWriter()
 		stylesheetReference.varintField(1, PagesStyleID.stylesheet)
 		var styleSuper = ProtobufWriter()
+		if let identifier { styleSuper.stringField(2, identifier) }
 		styleSuper.messageField(3, parentReference.bytes)
 		styleSuper.varintField(4, 1)                             // is_variation
 		styleSuper.messageField(5, stylesheetReference.bytes)

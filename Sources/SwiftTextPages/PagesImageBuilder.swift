@@ -1,6 +1,7 @@
 import SwiftTextIWA
 import Foundation
 import SwiftTextCore
+import SwiftTextMarkdown
 
 /// Builds the iWork object graph for inline images: each image becomes a
 /// `TSD.ImageArchive` drawable (type 3005) referencing the placed media via a
@@ -20,6 +21,8 @@ enum PagesImageBuilder {
         let baseName: String
         /// File extension including dot inference, e.g. "png"/"jpeg".
         let pathExtension: String
+        /// The width it is drawn at; `nil` for one point per pixel.
+        var width: MarkdownLength?
     }
 
     /// Everything the writer needs to splice images into the document.
@@ -70,8 +73,10 @@ enum PagesImageBuilder {
 
             let (pw, ph) = ImageDimensions.dimensions(of: input.bytes) ?? (Int(columnWidth), Int(columnWidth))
             let natW = Float(pw), natH = Float(ph)
-            // Scale to the column width if wider, then to one page if taller, preserving aspect ratio.
-            var dispW = min(natW, columnWidth)
+            // The width asked for, else the natural one. Scale to the column width if wider,
+            // then to one page if taller, preserving aspect ratio.
+            let width = input.width.map { Float($0.points(fontSize: 0, bodyFontSize: 0, textWidth: Double(columnWidth))) }
+            var dispW = min(width ?? natW, columnWidth)
             var dispH = natW > 0 ? dispW * (natH / natW) : natH
             if dispH > maxDisplayHeight {
                 dispW *= maxDisplayHeight / dispH

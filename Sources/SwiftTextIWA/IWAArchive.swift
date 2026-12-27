@@ -104,9 +104,11 @@ public enum IWAArchive {
 	/// - Parameters:
 	///   - data: The original `.iwa` file.
 	///   - objectID: The identifier of the object to edit (must store a single payload).
+	///   - addingReferences: Objects the new payload refers to and the old one didn't, to
+	///     add to the `MessageInfo`'s object references (field 5).
 	///   - transform: Maps the object's current payload to its replacement.
 	/// - Throws: ``Error/objectNotFound`` if no single-payload object has that id.
-	public static func replacingPayload(in data: Data, objectID: UInt64, transform: ([UInt8]) -> [UInt8]) throws -> Data {
+	public static func replacingPayload(in data: Data, objectID: UInt64, addingReferences: [UInt64] = [], transform: ([UInt8]) -> [UInt8]) throws -> Data {
 		let stream = try decompress(data)
 		var output = [UInt8]()
 		var pos = 0
@@ -150,13 +152,18 @@ public enum IWAArchive {
 				let newPayload = transform(Array(stream[payload.start..<payload.end]))
 				// Rebuild MessageInfo: keep every field, update only length (#3).
 				var messageInfoWriter = ProtobufWriter()
+				var newReferences = addingReferences.flatMap(ProtobufWriter.varint)
 				for field in ProtobufMessage(messageInfos[0]).fields {
 					if field.number == 3 {
 						messageInfoWriter.varintField(3, UInt64(newPayload.count))
+					} else if field.number == 5, case .lengthDelimited(let packed) = field.value, !newReferences.isEmpty {
+						messageInfoWriter.bytesField(5, packed + newReferences)
+						newReferences = []
 					} else {
 						messageInfoWriter.append(field)
 					}
 				}
+				if !newReferences.isEmpty { messageInfoWriter.bytesField(5, newReferences) }
 				// Rebuild ArchiveInfo: keep every field, swap in the new MessageInfo.
 				var archiveInfoWriter = ProtobufWriter()
 				for field in archiveInfo.fields {
@@ -185,13 +192,15 @@ public enum IWAArchive {
 	/// Existing records are preserved byte-for-byte; each new object is framed like
 	/// ``encode(_:)`` (one `ArchiveInfo` with a single `MessageInfo`). Used to add
 	/// freshly-built objects (e.g. character styles) into the document component
-	/// that references them.
-	public static func appending(_ objects: [IWAObject], to data: Data) throws -> Data {
+	/// that references them. `references` lists the objects each new object (by
+	/// identifier) refers to, for its `MessageInfo` (field 5).
+	public static func appending(_ objects: [IWAObject], to data: Data, references: [UInt64: [UInt64]] = [:]) throws -> Data {
 		var stream = try decompress(data)
 		for object in objects {
 			var messageInfo = ProtobufWriter()
 			messageInfo.varintField(1, object.type)
 			messageInfo.varintField(3, UInt64(object.payload.count))
+			if let references = references[object.identifier] { messageInfo.packedVarintField(5, references) }
 
 			var archiveInfo = ProtobufWriter()
 			archiveInfo.varintField(1, object.identifier)

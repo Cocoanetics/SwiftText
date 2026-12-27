@@ -101,6 +101,9 @@ public struct PagesDocument {
 		public var callout: Callout?
 		/// Whether the paragraph is a horizontal rule (the writer's "Rule" style).
 		public var isRule: Bool
+		/// The title-page style the paragraph is in, if any — one of the writer's "Subtitle",
+		/// "Series", "Author" and "Copyright" styles, or a "Title" that isn't a heading.
+		public var titlePageRole: PagesTitlePageRole?
 
 		/// A paragraph's place in an alert box.
 		public struct Callout: Sendable, Equatable {
@@ -150,7 +153,8 @@ public struct PagesDocument {
 			isCodeBlock: Bool = false,
 			isBlockQuote: Bool = false,
 			callout: Callout? = nil,
-			isRule: Bool = false
+			isRule: Bool = false,
+			titlePageRole: PagesTitlePageRole? = nil
 		) {
 			self.text = text
 			self.fontSize = fontSize
@@ -167,6 +171,7 @@ public struct PagesDocument {
 			self.isBlockQuote = isBlockQuote
 			self.callout = callout
 			self.isRule = isRule
+			self.titlePageRole = titlePageRole
 		}
 
 		/// A footnote reference at a paragraph-relative UTF-16 offset.
@@ -639,7 +644,7 @@ public struct PagesDocument {
 	func dominantBodyFontSize() -> Double? {
 		var weights = [Double: Int]()
 		for paragraph in paragraphs {
-			guard let size = paragraph.fontSize else { continue }
+			guard paragraph.titlePageRole == nil, let size = paragraph.fontSize else { continue }
 			let length = paragraph.normalizedText().count
 			guard length > 0 else { continue }
 			weights[size, default: 0] += length
@@ -659,6 +664,9 @@ public struct PagesDocument {
 		if let explicit = paragraph.headingLevel, !text.isEmpty {
 			return max(1, min(explicit, 6))
 		}
+
+		// A title page's large type isn't a heading.
+		if paragraph.titlePageRole != nil { return nil }
 
 		// Otherwise fall back to typography: a heading must be short and single-line so
 		// emphasized-but-long body paragraphs aren't promoted.
