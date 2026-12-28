@@ -248,7 +248,10 @@ func resolveMarginBoxes(_ rules: [PageRule], pageIndex: Int, totalPages: Int, ro
 
 	var result: [ResolvedMarginBox] = []
 	for area in MarginBoxArea.allCases {
-		let declarations = matching.flatMap { $0.marginBoxes[area] ?? [] }
+		let ordered = matching.flatMap { $0.marginBoxes[area] ?? [] }
+		// Importance outranks specificity; retain the stable rule/declaration
+		// order within each group, including before shorthand expansion.
+		let declarations = ordered.filter { !$0.important } + ordered.filter(\.important)
 		guard let contentDeclaration = declarations.last(where: { $0.lowerName == "content" }) else { continue }
 		let parts = parseContentValue(contentDeclaration.value)
 		guard !parts.isEmpty else { continue }

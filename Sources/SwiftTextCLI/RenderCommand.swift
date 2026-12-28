@@ -655,6 +655,12 @@ struct Render: AsyncParsableCommand {
 				throw ValidationError("Cannot use --font \(font): \(error.localizedDescription)")
 			}
 		}
+		// Defaults precede document/author CSS; generated content stays after it.
+		var html = html
+		if let defaults = SwiftPageFurniture.defaultsCSS(pageNumbers: pageNumbers, heads: runningHeads, mirrored: mirroredHeads),
+		   let head = html.range(of: "<head>") {
+			html.insert(contentsOf: "\n<style>\(defaults)</style>", at: head.upperBound)
+		}
 		let furniture = mirroredHeads || numberFromChapter
 			? SwiftPageFurniture.bookCSS(mirrored: mirroredHeads, numbers: pageNumbers, heads: runningHeads)
 			: SwiftPageFurniture.css(pageNumbers: pageNumbers, heads: runningHeads, hasTitlePage: titlePage)
