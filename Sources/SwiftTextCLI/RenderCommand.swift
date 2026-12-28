@@ -620,7 +620,7 @@ struct Render: AsyncParsableCommand {
 		let exported = try await browser.exportPaginatedPDFDataWithBlankPages(paperSize: size, namedPages: namedPages)
 		let titleSection = preparation.titleStart.map { ($0, preparation.titleEnd) }
 		let data = try PDFPageFurniture.add(to: exported.data, pageNumbers: pageNumbers, title: runningHeads ? title : nil,
-		                                    margins: browser.printedPageMargins, typography: MarginBoxTypography(css: userCSS), pageNames: browser.printedPageNames,
+		                                    margins: browser.printedPageMargins, typography: MarginBoxTypography(css: userCSS, rootFontSize: preparation.rootFontSize), pageNames: browser.printedPageNames,
 		                                    mirrored: mirroredHeads, numberFromChapter: numberFromChapter,
 		                                    headings: preparation.headings, titleSection: titleSection,
 		                                    outline: PDFOutlineBuilder.entries(for: headings, in: exported.data), blankPages: exported.blankPages,

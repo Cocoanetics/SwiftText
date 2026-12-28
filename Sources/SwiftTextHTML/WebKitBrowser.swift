@@ -17,6 +17,8 @@ import PDFKit
 package struct PDFPageFurniturePreparation: Decodable {
 	package let headings: [PDFChapterHeading]
 	package let margins: [PDFPageMargins]
+	/// The document root font size in CSS pixels under print styles.
+	package var rootFontSize: Double = 16
 	/// Where the generated title section starts and where the content after it
 	/// begins; the pages in between are the title section's physical pages.
 	package var titleStart: PDFChapterHeading?
@@ -294,8 +296,11 @@ package class WebKitBrowser: NSObject, WKNavigationDelegate {
 			const paperWidth = \(paperSize.width), paperHeight = \(paperSize.height);
 			\(Self.pageMarginsScript)
 			\(PrintTableFitting.script)
-			let margins;
-			withPrintStyles(() => { margins = [pageMargins(0), pageMargins(1), pageMargins(2)]; });
+			let margins, rootFontSize;
+			withPrintStyles(() => {
+				margins = [pageMargins(0), pageMargins(1), pageMargins(2)];
+				rootFontSize = parseFloat(getComputedStyle(document.documentElement).fontSize);
+			});
 			// WebKit uses the first printed page's vertical margins for the run.
 			const maximum = ['top', 'right', 'bottom', 'left'].map(side => Math.max(...margins.map(margin => margin[side])));
 			maximum[0] = margins[0].top; maximum[2] = margins[0].bottom;
@@ -304,7 +309,7 @@ package class WebKitBrowser: NSObject, WKNavigationDelegate {
 			if (layoutSides) { maximum[1] = layoutSides[0]; maximum[3] = layoutSides[1]; }
 			window.__swiftTextPrintableSize = [(\(paperSize.width) - maximum[1] - maximum[3]) / 0.75,
 				(\(paperSize.height) - maximum[0] - maximum[2]) / 0.75];
-			return JSON.stringify({ headings: headings, margins: margins, titleStart: titleStart, titleEnd: titleEnd });
+			return JSON.stringify({ headings: headings, margins: margins, rootFontSize: rootFontSize, titleStart: titleStart, titleEnd: titleEnd });
 		})();
 		"""
 		guard let json = try await webView.evaluateJavaScript(script) as? String, let data = json.data(using: .utf8) else {

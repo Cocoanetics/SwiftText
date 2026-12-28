@@ -82,6 +82,22 @@ struct WebKitFurnitureTypography {
 		}
 	}
 
+	@Test("rem sizes use the document root under print styles", .timeLimit(.minutes(1)))
+	func rootRelativeSize() async throws {
+		let document = try await render(css: """
+		html { font-size: 20px; }
+		@media print { html { font-size: 32px; } }
+		body { font-size: 12px; }
+		@page { margin: 25mm; @bottom-center { font-size: 1rem; } @top-left { font-family: Georgia; } }
+		""")
+		for index in 0..<document.pageCount {
+			let number = try run(String(index + 1), top: false, page: index, of: document)
+			#expect(abs(number.size - 24) < 0.1)
+			let title = try run("Ein Buch", top: true, page: index, of: document)
+			#expect(abs(title.size - 9) < 0.1)
+		}
+	}
+
 	@Test("mirrored numbers use the outside corner's box", .timeLimit(.minutes(1)))
 	func mirroredBoxes() async throws {
 		let document = try await render(css: """

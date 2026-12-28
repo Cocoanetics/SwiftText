@@ -247,9 +247,11 @@ package struct MarginBoxTypography {
 	}
 
 	private let rules: [PageRule]
+	private let rootFontSize: Double
 
-	package init(css: String? = nil) {
+	package init(css: String? = nil, rootFontSize: Double = ComputedStyle.initial.fontSize) {
 		rules = css.map { parsePageRules([$0]) } ?? []
+		self.rootFontSize = rootFontSize
 	}
 
 	/// The style of `area` on page `pageIndex` (0-based); what the author left out keeps `Style`'s defaults.
@@ -265,7 +267,7 @@ package struct MarginBoxTypography {
 		let unset = RGBA(-1, -1, -1, 1)
 		parent.color = unset
 		let ranked = declarations.filter { !$0.important } + declarations.filter(\.important)
-		let computed = applyDeclarations(ranked, inheriting: parent, rootFontSize: ComputedStyle.initial.fontSize)
+		let computed = applyDeclarations(ranked, inheriting: parent, rootFontSize: rootFontSize)
 		style.families = computed.fontFamily
 		style.pointSize = computed.fontSize * pointsPerPixel
 		style.isItalic = computed.fontStyle != .normal
