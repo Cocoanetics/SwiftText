@@ -50,7 +50,8 @@ Status as built (all validated opening + rendering in Pages 14.5; 214 tests gree
 | Block quotes | indented + italic with a left bar (a real style overwritten with a Body copy); reads back as `>` (style identifier `swifttext-block-quote`) | ✅ |
 | Alerts (`> [!NOTE]`, `> [!WARNING] Title`, any `[!KIND]`) | a native Borders & Rules box: tinted fill + coloured left border, one box over all its paragraphs, spaced in `em` like the CSS (see "Alert boxes" below); reads back as `> [!KIND] Title` | ✅ (DOCX: paragraph borders + shading, [DOCX_WRITING.md](DOCX_WRITING.md)) |
 | Horizontal rule | an empty "Rule" paragraph whose bottom border spans the column (like CSS `hr`); reads back as `---` | ✅ |
-| Images | italic placeholder text (alt or `[image]`) | ✅ (matches DOCX exactly) |
+| Images | alone in a paragraph: embedded and drawn inline, `{width=…}` honoured (see "Title pages and block layout"); mixed with text or missing: italic placeholder text (alt or `[image]`) | ✅ |
+| Classes on fenced divs and headings (`::: centre`, `# T {.title}`) | alignment and space above from `--css`; title-page paragraph styles (see "Title pages and block layout") | ◐ (DOCX ignores them) |
 | Links | **clickable** hyperlink (TSWP type 2032 object + `#11` smart-field run table) + underline | ✅ |
 | Tables | **native iWork (`TST`) grid** (header row styled, **per-column alignment** from `:--`/`:-:`/`--:`, **in-cell `**bold**`/`*italic*`/`~~strike~~`** that composes with alignment), any number per document; reads back as a Markdown table | ✅ |
 | Inline HTML / HTML blocks | raw text / dropped | ✅ (matches DOCX) |
@@ -157,6 +158,69 @@ matches after injection) or add a `ComponentInfo` per new `Tables/` file + bump 
   but nested items don't visually indent yet (list-style per-level indent).
 
 ---
+
+## Title pages and block layout
+
+The Markdown is the same as for PDF and EPUB:
+
+```markdown
+::: {.titlepage}
+![](logo.png){width=25%}
+
+# The Book {.title}
+
+::: subtitle
+A subtitle
+:::
+
+::: author
+A. Writer
+:::
+:::
+```
+
+**Image widths.** `{width=…}` is percent of the text width, or an absolute length: a bare
+number and `px` are CSS pixels (0.75pt), and `pt`, `pc`, `in`, `cm`, `mm` and `q` are
+themselves. The height follows the aspect ratio (a `height` is ignored), the bitmap is
+embedded unchanged, and a width is limited to the text column and the height to one page.
+Without a width an image is one point per pixel.
+
+**Alignment and space above.** `MarkdownBlockStyles` reads `text-align`, `margin-top` and
+`padding-top` (and the `margin` / `padding` shorthands) from the stylesheet's rules with
+type, class and descendant selectors, and applies them as CSS does: alignment is inherited
+from the nearest element that declares it, margins collapse, padding adds. Pages itself
+collapses all paragraph spacing, so space before a padded block includes the space after the
+paragraph above it. Without a
+stylesheet a class such as `.centre` means nothing, as in the PDF. The values are overrides
+on the paragraph, so they stay editable in Pages. Alert boxes and rules keep their own
+layout, and divs inside list items are not styled.
+
+Pages drops a paragraph's space before at the top of a page. The space above the first
+paragraph of the document, and above headings that start a page (`--page-break-before`),
+therefore also goes into the space after an empty hairline paragraph ahead of it, which the
+reader skips. Such a heading's variation turns its style's page break off, and the hairline
+starts the page instead (except at the top of the document, so page 1 is not left blank).
+
+**Title-page styles.** Paragraphs in `::: title`, `subtitle`, `series`, `author` and
+`copyright` divs, and a `# … {.title}` heading, are set in the paragraph styles Title,
+Subtitle, Series, Author and Copyright. A `color` that the stylesheet gives them (also
+through `.titlepage .subtitle`), or `MarkdownBlockStyles(classes:)`, colours the style.
+On a heading `.copyright` still marks a chapter and keeps the heading's style.
+
+Title is the template's own; the other four are added to a document that uses any of the
+five, as Body copies with ids from 5 999 000. A style of Pages' own is listed in several
+places, and so are these:
+
+- `TSS.StylesheetArchive` (`1732613`): `#1` styles and `#2` identifier_to_style_map;
+- the theme (`1731480`), `#1 → #110 → #7` paragraph_style_presets: the Paragraph Styles menu;
+- the `MessageInfo #5` object references of both;
+- `PackageMetadata`: the `Document` component's `#6` external references and the
+  `DocumentStylesheet` component's `#11` object UUID map.
+
+The reader knows them by `style_identifier` (`swifttext-subtitle`, …), reports
+`Paragraph.titlePageRole`, and does not take their size for a heading or their weight for
+emphasis. Title reads back as `#`, so a `::: title` paragraph uses a variation of it named
+`swifttext-title`. The Markdown it returns has no attributes or fences.
 
 ## Alert boxes (callouts) and rules
 

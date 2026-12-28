@@ -172,6 +172,7 @@ final class PagesParser {
 		var isBlockQuote = false
 		var callout: PagesDocument.Paragraph.Callout?
 		var isRule = false
+		var titlePageRole: PagesTitlePageRole?
 	}
 
 	/// Resolves the character properties a style defines, following its parent
@@ -359,6 +360,8 @@ final class PagesParser {
 		var paraRunIndex = 0
 		var activeParaStyleID: UInt64?
 		var paragraphBase = CharStyleFlags()
+		// What of it shows through as emphasis: a title-page style's weight is its look.
+		var emphasisBase = CharStyleFlags()
 
 		// Character emphasis carries forward across paragraphs; advance through the
 		// global run table as the offset grows. Character styles override only the
@@ -395,7 +398,8 @@ final class PagesParser {
 				isCodeBlock: style.traits.isCodeBlock,
 				isBlockQuote: style.traits.isBlockQuote,
 				callout: style.traits.callout,
-				isRule: style.traits.isRule
+				isRule: style.traits.isRule,
+				titlePageRole: style.traits.titlePageRole
 			))
 			current = String.UnicodeScalarView()
 			currentAttachments = []
@@ -409,6 +413,7 @@ final class PagesParser {
 				if let styleID = runs[paraRunIndex].styleID, styleID != activeParaStyleID {
 					activeParaStyleID = styleID
 					paragraphBase = resolvedCharFlags(forStyle: styleID, store: store)
+					emphasisBase = identifierTraits(forStyle: styleID, store: store).titlePageRole == nil ? paragraphBase : CharStyleFlags()
 				}
 				paraRunIndex += 1
 			}
@@ -421,10 +426,10 @@ final class PagesParser {
 			// the paragraph style's own properties otherwise. Monospace (inline
 			// code) is only ever taken from a character style — a document whose
 			// paragraph styles are monospace is typeset that way, not code.
-			let activeBold = activeCharFlags.bold ?? paragraphBase.bold ?? false
-			let activeItalic = activeCharFlags.italic ?? paragraphBase.italic ?? false
-			let activeUnderline = activeCharFlags.underline ?? paragraphBase.underline ?? false
-			let activeStrike = activeCharFlags.strike ?? paragraphBase.strike ?? false
+			let activeBold = activeCharFlags.bold ?? emphasisBase.bold ?? false
+			let activeItalic = activeCharFlags.italic ?? emphasisBase.italic ?? false
+			let activeUnderline = activeCharFlags.underline ?? emphasisBase.underline ?? false
+			let activeStrike = activeCharFlags.strike ?? emphasisBase.strike ?? false
 			let activeCode = activeCharCode
 			// Footnote reference marks sit at a character index (no text character);
 			// number them in reading order and record their definitions.
@@ -654,10 +659,11 @@ final class PagesParser {
 	}
 
 	/// The writer's own block styles, recognized by identifier: code blocks, block
-	/// quotes, rules and alert boxes (`swifttext-callout:KIND`, `…-title:KIND`,
+	/// quotes, rules, title-page styles and alert boxes (`swifttext-callout:KIND`, `…-title:KIND`,
 	/// `…-end:KIND`; the bare base styles default to a note).
 	static func traits(forStyleIdentifier identifier: String) -> StyleTraits? {
 		var traits = StyleTraits()
+		if let role = PagesTitlePageRole(styleIdentifier: identifier) { traits.titlePageRole = role; return traits }
 		switch identifier {
 		case PagesStyleIdentifier.codeBlock: traits.isCodeBlock = true; return traits
 		case PagesStyleIdentifier.blockQuote: traits.isBlockQuote = true; return traits

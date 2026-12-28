@@ -125,6 +125,20 @@ public struct MarkdownAttributes: Sendable {
 		return rewriter.visit(document) as? Document ?? document
 	}
 
+	/// A block of a prepared document as the editable formats write it: without its
+	/// attributes and fenced-div wrappers, as `prepare(_:strippingAttributes: true)`.
+	public static func stripping<Block: Markup>(_ block: Block) -> Block {
+		var rewriter = AttributeRewriter(strippingAttributes: true)
+		return rewriter.visit(block) as? Block ?? block
+	}
+
+	/// The attributes directly after an image that is alone in its paragraph.
+	public static func soleImage(in paragraph: Paragraph) -> Self? {
+		let children = coalescingText(in: paragraph)
+		guard children.count == 2, children[0] is Image, let suffix = children[1] as? Text else { return nil }
+		return imageSuffix(suffix.string).attributes
+	}
+
 	/// cmark may split unresolved brackets into adjacent text nodes.
 	static func coalescingText(in markup: Markup) -> [Markup] {
 		var children: [Markup] = []

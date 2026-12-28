@@ -22,6 +22,9 @@ public enum MarkdownToPages {
 	/// form. The package form is produced by writing the flat document and re-emitting it
 	/// through ``IWAPackage`` (`Index/*` into a nested `Index.zip`, everything else loose),
 	/// so both forms share the same content.
+	///
+	/// `{width=…}` after an image that is alone in its paragraph sets its drawn width, in
+	/// percent of the text width or as an absolute length; the height follows.
 	/// - Parameter baseURL: the directory Markdown image paths are resolved against
 	///   (typically the source `.md` file's folder). When `nil`, images fall back to
 	///   alt-text placeholders.
@@ -33,10 +36,17 @@ public enum MarkdownToPages {
 	/// - Parameter textAlignment: the alignment of body paragraphs and list items, e.g.
 	///   read from that stylesheet (``MarkdownTextAlignment/init(css:)``); set on the Body
 	///   style, so it stays editable in Pages. Headings, tables and alert boxes keep theirs.
+	/// - Parameter blockStyles: the alignment and the space above that classes give the
+	///   blocks in fenced divs (`::: centre`) and headings, e.g. read from that stylesheet
+	///   (``MarkdownBlockStyles/init(css:)``). `# Title {.title}` and the paragraphs in
+	///   `::: title`, `subtitle`, `series`, `author` and `copyright` divs are set in the
+	///   title-page styles (``PagesTitlePageRole``) with or without it; a `color` it gives
+	///   them is their style's.
 	public static func convert(_ markdown: String, to url: URL, packaging: Packaging = .singleFile, baseURL: URL? = nil,
 	                           pageBreakBeforeHeadingLevel: Int? = nil, alertColors: MarkdownAlertColors = .builtIn,
-	                           textAlignment: MarkdownTextAlignment = .none) throws {
-		let paragraphs = MarkdownPagesBuilder.paragraphs(from: markdown)
+	                           textAlignment: MarkdownTextAlignment = .none, blockStyles: MarkdownBlockStyles = .none) throws {
+		let paragraphs = MarkdownPagesBuilder.paragraphs(from: markdown, layout: PagesBlockLayout(
+			styles: blockStyles, bodyFontSize: try PagesWriter().bodyFontSize()))
 		switch packaging {
 		case .singleFile:
 			try PagesWriter().write(paragraphs: paragraphs, baseURL: baseURL,
@@ -57,8 +67,8 @@ public enum MarkdownToPages {
 	}
 
 	/// Parses Markdown into the body paragraphs the writer renders.
-	static func paragraphs(_ markdown: String) -> [BodyParagraph] {
-		MarkdownPagesBuilder.paragraphs(from: markdown)
+	static func paragraphs(_ markdown: String, blockStyles: MarkdownBlockStyles = .none) -> [BodyParagraph] {
+		MarkdownPagesBuilder.paragraphs(from: markdown, layout: PagesBlockLayout(styles: blockStyles))
 	}
 }
 
@@ -67,12 +77,13 @@ public enum MarkdownToPages {
 /// DOCX writer does. Everything flattens into the document's single text storage,
 /// styled via run tables.
 enum MarkdownPagesBuilder {
-	static func paragraphs(from markdown: String) -> [BodyParagraph] {
+	static func paragraphs(from markdown: String, layout: PagesBlockLayout = PagesBlockLayout()) -> [BodyParagraph] {
 		// Footnote definitions (`[^id]: …`) aren't parsed by swift-markdown — extract them
 		// (and strip them from the source) so `[^id]` references can become real footnotes.
 		let (cleaned, definitions) = extractFootnoteDefinitions(markdown)
-		let document = MarkdownAttributes.prepare(Document(parsing: cleaned, options: [.disableSmartOpts]), strippingAttributes: true)
+		let document = MarkdownAttributes.prepare(Document(parsing: cleaned, options: [.disableSmartOpts]))
 		var visitor = BlockVisitor()
+		visitor.layout = layout
 		visitor.footnoteDefinitions = definitions
 		visitor.visit(document)
 		return visitor.paragraphs
@@ -232,6 +243,8 @@ private struct BlockVisitor: MarkupVisitor {
 
 	var paragraphs: [BodyParagraph] = []
 	var footnoteDefinitions: [String: String] = [:]
+	/// The fenced divs, quotes and lists around the current block, and their styles.
+	var layout = PagesBlockLayout()
 	private var listDepth = 0
 	private var nextListInstance = 1
 	private var blockQuoteDepth = 0
@@ -247,6 +260,24 @@ private struct BlockVisitor: MarkupVisitor {
 		calloutKind.map { BodyParagraph.CalloutRole(kind: $0, role: .body) }
 	}
 
+	/// Adds a paragraph that is `tag` (with `classes`) in HTML, laid out by its styles.
+	private mutating func emitParagraph(_ paragraph: BodyParagraph, as tag: String = "p", classes: [String] = []) {
+		var paragraph = paragraph
+		layout.apply(to: &paragraph, as: .init(tag: tag, classes: classes))
+		paragraphs.append(paragraph)
+	}
+
+	private mutating func visitChildren(of markup: Markup, inside tag: String, classes: [String] = []) {
+		layout.enter(tag, classes: classes)
+		defer { layout.leave() }
+		for child in markup.children { visit(child) }
+	}
+
+	mutating func visitBlockDirective(_ directive: BlockDirective) {
+		guard let attributes = MarkdownAttributes.fencedDiv(directive) else { defaultVisit(directive); return }
+		visitChildren(of: directive, inside: "div", classes: attributes.classes)
+	}
+
 	mutating func defaultVisit(_ markup: Markup) {
 		for child in markup.children { visit(child) }
 	}
@@ -259,13 +290,15 @@ private struct BlockVisitor: MarkupVisitor {
 		// A paragraph that is solely an image becomes an inline-image attachment
 		// (a single U+FFFC the writer embeds + anchors). Images mixed with text still
 		// fall back to alt-text placeholders (see InlineCollector).
+		let imageAttributes = MarkdownAttributes.soleImage(in: paragraph)
+		let paragraph = MarkdownAttributes.stripping(paragraph)
 		let children = Array(paragraph.children)
 		if children.count == 1, let image = children.first as? Image,
 		   let source = image.source, !source.isEmpty {
-			paragraphs.append(BodyParagraph(
+			emitParagraph(BodyParagraph(
 				text: "\u{FFFC}",
 				paragraphStyle: PagesStyleID.body,
-				image: BodyParagraph.ImageRef(source: source, alt: swiftMarkdownPlainText(of: image))
+				image: BodyParagraph.ImageRef(source: source, alt: swiftMarkdownPlainText(of: image), width: imageAttributes?.imageWidth)
 			))
 			return
 		}
@@ -280,22 +313,27 @@ private struct BlockVisitor: MarkupVisitor {
 			links: collector.links
 		)
 		bodyParagraph.footnoteRefs = collector.footnoteRefs
-		paragraphs.append(bodyParagraph)
+		if blockQuoteDepth == 0, calloutKind == nil { bodyParagraph.titlePageRole = layout.titlePageRole }
+		emitParagraph(bodyParagraph)
 	}
 
 	mutating func visitHeading(_ heading: Heading) {
+		let classes = MarkdownAttributes.heading(heading).attributes?.classes ?? []
+		let heading = MarkdownAttributes.stripping(heading)
+		// The title page's `h1.title`. Other heading classes name chapters (`.copyright`).
+		let isTitle = heading.level == 1 && classes.contains(PagesTitlePageRole.title.rawValue)
 		// Inside an alert a heading would break the box: it becomes a bold body line.
 		var collector = InlineCollector(base: InlineStyle(bold: calloutKind != nil), footnoteDefinitions: footnoteDefinitions)
 		collector.collect(from: heading)
 		var bodyParagraph = BodyParagraph(
 			text: collector.text,
-			paragraphStyle: calloutKind == nil ? PagesStyleID.heading(level: heading.level) : PagesStyleID.body,
+			paragraphStyle: calloutKind != nil ? PagesStyleID.body : isTitle ? PagesStyleID.title : PagesStyleID.heading(level: heading.level),
 			callout: calloutBodyRole,
 			runs: collector.runs,
 			links: collector.links
 		)
 		bodyParagraph.footnoteRefs = collector.footnoteRefs
-		paragraphs.append(bodyParagraph)
+		emitParagraph(bodyParagraph, as: "h\(heading.level)", classes: classes)
 	}
 
 	mutating func visitCodeBlock(_ codeBlock: CodeBlock) {
@@ -311,7 +349,7 @@ private struct BlockVisitor: MarkupVisitor {
 			// lines stay in the box as one monospace paragraph (as in the DOCX writer).
 			var collector = InlineCollector(base: InlineStyle(code: true))
 			collector.appendLiteral(lines.joined(separator: "\u{2028}"))
-			paragraphs.append(BodyParagraph(
+			emitParagraph(BodyParagraph(
 				text: collector.text,
 				paragraphStyle: PagesStyleID.body,
 				callout: calloutBodyRole,
@@ -320,22 +358,23 @@ private struct BlockVisitor: MarkupVisitor {
 			))
 			return
 		}
-		paragraphs.append(BodyParagraph(text: lines.joined(separator: "\u{2028}"), paragraphStyle: PagesStyleID.codeBlock))
+		emitParagraph(BodyParagraph(text: lines.joined(separator: "\u{2028}"), paragraphStyle: PagesStyleID.codeBlock), as: "pre")
 	}
 
 	mutating func visitBlockQuote(_ blockQuote: BlockQuote) {
 		// An alert (`> [!NOTE]`, `> [!WARNING] Watch out`, …) becomes a callout box: a
 		// title paragraph and its body paragraphs in the kind's callout styles, which
 		// Pages draws as one framed, tinted box (see PagesWriter's "Callout" styles).
-		if calloutKind == nil, let alert = MarkdownAlertBlock.detect(in: blockQuote) {
-			paragraphs.append(BodyParagraph(
+		if calloutKind == nil, let alert = MarkdownAlertBlock.detect(in: MarkdownAttributes.stripping(blockQuote)) {
+			emitParagraph(BodyParagraph(
 				text: alert.title,
 				paragraphStyle: PagesStyleID.body,
 				callout: BodyParagraph.CalloutRole(kind: alert.kind, role: .title)
 			))
 			calloutKind = alert.kind
 			defer { calloutKind = nil }
-			for child in alert.body { visit(child) }
+			// The body as written, so that its images keep their widths.
+			for child in MarkdownAlertBlock.detect(in: blockQuote)?.body ?? alert.body { visit(child) }
 			return
 		}
 		if calloutKind != nil {
@@ -346,13 +385,13 @@ private struct BlockVisitor: MarkupVisitor {
 		}
 		blockQuoteDepth += 1
 		defer { blockQuoteDepth -= 1 }
-		for child in blockQuote.children { visit(child) }
+		visitChildren(of: blockQuote, inside: "blockquote")
 	}
 
 	mutating func visitThematicBreak(_ thematicBreak: ThematicBreak) {
 		// A native rule: an empty paragraph in the "Rule" style, whose bottom border
 		// spans the text column (Pages' Borders & Rules), like HTML's <hr>.
-		paragraphs.append(BodyParagraph(text: "", paragraphStyle: PagesStyleID.rule, isRule: true))
+		emitParagraph(BodyParagraph(text: "", paragraphStyle: PagesStyleID.rule, isRule: true))
 	}
 
 	mutating func visitUnorderedList(_ unorderedList: UnorderedList) {
@@ -365,9 +404,11 @@ private struct BlockVisitor: MarkupVisitor {
 		emitListItems(in: orderedList, ordered: true, listInstance: listInstance, start: Int(orderedList.startIndex))
 	}
 
-	private mutating func emitListItems(in list: ListItemContainer, ordered: Bool, listInstance: Int?, start: Int = 1) {
+	private mutating func emitListItems(in list: some ListItemContainer, ordered: Bool, listInstance: Int?, start: Int = 1) {
 		let level = listDepth
-		for child in list.children {
+		layout.enter(ordered ? "ol" : "ul")
+		defer { layout.leave() }
+		for child in MarkdownAttributes.stripping(list).children {
 			guard let item = child as? ListItem else { continue }
 			emit(listItem: item, ordered: ordered, level: level, listInstance: listInstance, start: start)
 		}
@@ -389,7 +430,7 @@ private struct BlockVisitor: MarkupVisitor {
 			if index > 0 { collector.appendLiteral(" ") }
 			collector.collect(from: paragraph)
 		}
-		paragraphs.append(BodyParagraph(
+		emitParagraph(BodyParagraph(
 			text: collector.text,
 			paragraphStyle: PagesStyleID.body,
 			listStyle: ordered ? PagesStyleID.numberedList : PagesStyleID.bulletList,
@@ -399,7 +440,7 @@ private struct BlockVisitor: MarkupVisitor {
 			callout: calloutBodyRole,
 			runs: collector.runs,
 			links: collector.links
-		))
+		), as: "li")
 
 		listDepth = level + 1
 		defer { listDepth = level }
@@ -407,6 +448,7 @@ private struct BlockVisitor: MarkupVisitor {
 	}
 
 	mutating func visitTable(_ table: Table) {
+		let table = MarkdownAttributes.stripping(table)
 		let headerCells = Array(table.head.cells)
 		let bodyRows: [[Table.Cell]] = table.body.rows.map { Array($0.cells) }
 		let columns = max(headerCells.count, bodyRows.map(\.count).max() ?? 0)
@@ -441,12 +483,12 @@ private struct BlockVisitor: MarkupVisitor {
 		var pagesTable = PagesTable(rows: 1 + bodyRows.count, columns: columns, cells: cells)
 		pagesTable.cellRuns = cellRuns
 		pagesTable.alignments = alignments
-		paragraphs.append(BodyParagraph(
+		emitParagraph(BodyParagraph(
 			text: "\u{FFFC}",
 			paragraphStyle: PagesStyleID.body,
 			attachment: PagesTableTemplate.attachmentID,
 			table: pagesTable
-		))
+		), as: "table")
 	}
 
 	/// Tab-separated rendering (header bold) — the fallback for tables beyond the
@@ -458,7 +500,7 @@ private struct BlockVisitor: MarkupVisitor {
 				if index > 0 { collector.appendLiteral("\t") }
 				collector.collect(from: cell)
 			}
-			paragraphs.append(BodyParagraph(text: collector.text, paragraphStyle: PagesStyleID.body, runs: collector.runs, links: collector.links))
+			emitParagraph(BodyParagraph(text: collector.text, paragraphStyle: PagesStyleID.body, runs: collector.runs, links: collector.links))
 		}
 		appendRow(header, header: true)
 		for row in body { appendRow(row, header: false) }

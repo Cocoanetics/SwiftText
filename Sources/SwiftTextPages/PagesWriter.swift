@@ -48,7 +48,10 @@ public final class PagesWriter {
 		// which also adds each box's end paragraph — so this runs before anything that
 		// indexes paragraphs (tables, images).
 		let fontSize = try bodyFontSize()
-		let inputParagraphs = PagesBoxLayout.apply(to: inputParagraphs, fontSize: fontSize, baseSpacing: Self.baseSpacing(of:))
+		let inputParagraphs = PagesBlockLayout.resolvingSpace(
+			of: PagesBoxLayout.apply(to: inputParagraphs, fontSize: fontSize, baseSpacing: Self.baseSpacing(of:)),
+			pageBreakStyle: pageBreakBeforeHeadingLevel.map(PagesStyleID.heading(level:)))
+		let titlePageStyles = PagesTitlePageStyles(paragraphs: inputParagraphs)
 
 		// Native tables: build the object set for every table paragraph and inject it
 		// into the captured components (the grid lives in `Index/Tables/*`, the model
@@ -83,7 +86,7 @@ public final class PagesWriter {
 			   let bytes = try? [UInt8](Data(contentsOf: baseURL.appendingPathComponent(ref.source))), !bytes.isEmpty {
 				let base = Self.imageBaseName(source.deletingPathExtension().lastPathComponent)
 				let ext = source.pathExtension.isEmpty ? "png" : source.pathExtension.lowercased()
-				imageInputs.append(.init(bytes: bytes, baseName: base, pathExtension: ext))
+				imageInputs.append(.init(bytes: bytes, baseName: base, pathExtension: ext, width: ref.width))
 				imageParagraphIndices.append(index)
 			} else {
 				paragraphs[index].text = ref.alt.isEmpty ? "[image]" : ref.alt
@@ -116,14 +119,18 @@ public final class PagesWriter {
 				                         extraObjects: (imageArtifacts?.objects ?? []) + (footnoteArtifacts?.objects ?? []),
 				                         footnoteMarkIDs: footnoteArtifacts?.bodyMarkIDs ?? [],
 				                         footnoteCharStyleID: footnoteArtifacts?.charStyleID)
+				if let titlePageStyles { data = [UInt8](try titlePageStyles.addingPresets(to: Data(data))) }
 			case "Index/DocumentStylesheet.iwa":
 				data = try applyingStylesheet(to: data, pageBreakBeforeHeadingLevel: pageBreakBeforeHeadingLevel, bodyFontSize: fontSize,
 				                              paragraphAlignment: textAlignment.paragraph)
-			case "Index/Metadata.iwa" where registry.didSynthesize || tableArtifacts != nil || imageArtifacts != nil || footnoteArtifacts != nil:
+				if let titlePageStyles { data = [UInt8](try titlePageStyles.addingStyles(to: Data(data))) }
+			case "Index/Metadata.iwa" where registry.didSynthesize || tableArtifacts != nil || imageArtifacts != nil || footnoteArtifacts != nil
+				|| titlePageStyles != nil:
 				// Document.iwa is processed earlier in this loop, so `registry` already
 				// reflects any synthesized objects by the time Metadata is written.
 				let synthesizedMax = registry.didSynthesize ? registry.maxIdentifier : 0
-				let newMax = max(synthesizedMax, imageArtifacts?.maxObjectID ?? 0, footnoteArtifacts?.maxObjectID ?? 0)
+				let newMax = max(synthesizedMax, imageArtifacts?.maxObjectID ?? 0, footnoteArtifacts?.maxObjectID ?? 0,
+				                 titlePageStyles == nil ? 0 : PagesTitlePageStyles.maxIdentifier)
 				if let tableArtifacts {
 					// Tables ship their own captured PackageMetadata (component layout).
 					data = try tablePackageMetadata(
@@ -132,11 +139,11 @@ public final class PagesWriter {
 						styleComponentRefs: tableArtifacts.styleComponentRefs
 					)
 				}
-				if registry.didSynthesize || imageArtifacts != nil || footnoteArtifacts != nil {
+				if registry.didSynthesize || imageArtifacts != nil || footnoteArtifacts != nil || titlePageStyles != nil {
 					// Register embedded image media (DataInfo #4) + raise the object-id mark
 					// to cover the appended body/image/footnote objects.
 					data = try addingImageMetadata(to: data, dataInfos: imageArtifacts?.dataInfos ?? [],
-					                                highWaterMark: newMax)
+					                                highWaterMark: newMax, titlePageStyles: titlePageStyles)
 				}
 			case "Metadata/Properties.plist":
 				data = try rewritingProperties(data, identity: identity)
@@ -175,8 +182,10 @@ public final class PagesWriter {
 	}
 
 	/// Adds image media registrations to a `PackageMetadata`: appends each `DataInfo`
-	/// (field #4) and raises the object-id high-water mark (field #1).
-	private func addingImageMetadata(to metadataIWA: [UInt8], dataInfos: [[UInt8]], highWaterMark: UInt64) throws -> [UInt8] {
+	/// (field #4) and raises the object-id high-water mark (field #1). Added title-page
+	/// styles are registered too.
+	private func addingImageMetadata(to metadataIWA: [UInt8], dataInfos: [[UInt8]], highWaterMark: UInt64,
+	                                 titlePageStyles: PagesTitlePageStyles?) throws -> [UInt8] {
 		let data = Data(metadataIWA)
 		guard let pm = try IWAArchive.objects(from: data).first(where: { $0.type == 11006 }) else { return metadataIWA }
 		let updated = try IWAArchive.replacingPayload(in: data, objectID: pm.identifier) { payload in
@@ -186,7 +195,7 @@ public final class PagesWriter {
 			for field in message.fields where field.number != 1 { writer.append(field) }
 			writer.varintField(1, max(current, highWaterMark))
 			for dataInfo in dataInfos { writer.bytesField(4, dataInfo) }
-			return writer.bytes
+			return titlePageStyles?.addingMetadata(to: writer.bytes) ?? writer.bytes
 		}
 		return [UInt8](updated)
 	}
@@ -392,6 +401,7 @@ public final class PagesWriter {
 	/// what the box layout collapses its margins against.
 	static func baseSpacing(of paragraph: BodyParagraph) -> (before: Float, after: Float) {
 		if paragraph.blockQuote { return (8, 8) }
+		if let look = paragraph.titlePageStyle?.appearance { return (look.spaceBefore, look.spaceAfter) }
 		switch paragraph.paragraphStyle {
 		case PagesStyleID.codeBlock: return (12, 12)
 		case PagesStyleID.heading4: return (12, 4)
@@ -401,6 +411,11 @@ public final class PagesWriter {
 			}
 			return (0, 0)
 		}
+	}
+
+	/// The font size this writer gives a style, or `nil` where it keeps the body size.
+	static func fontSize(ofStyle style: UInt64) -> Float? {
+		style == PagesStyleID.heading4 ? 13 : stylesheet.first { $0.id == style }?.fontSize
 	}
 
 	/// The identifier of the document body's text storage: the root
