@@ -185,6 +185,13 @@ themselves. The height follows the aspect ratio (a `height` is ignored), the bit
 embedded unchanged, and a width is limited to the text column and the height to one page.
 Without a width an image is one point per pixel.
 
+Images alone in a paragraph use in-flow text wrapping (`TSD.DrawableArchive` field
+`#3`, `ExteriorTextWrapArchive.type = 0`, with zero wrap margin). The body's `#9`
+run table still anchors the drawable attachment to its `U+FFFC` character, and the
+drawable's parent is the body storage. Automatic wrapping (type 4) lets the next
+paragraph run beside a narrow image, even with that anchor. The in-flow mode is also
+recorded in [cupertino-files' Pages wrap investigation](https://github.com/den-frie-vilje/cupertino-files/blob/main/docs/BLOCKERS.md).
+
 **Alignment and space above.** `MarkdownBlockStyles` reads `text-align`, `margin-top` and
 `padding-top` (and the `margin` / `padding` shorthands) from the stylesheet's rules with
 type, class and descendant selectors, and applies them as CSS does: alignment is inherited
@@ -200,6 +207,51 @@ paragraph of the document, and above headings that start a page (`--page-break-b
 therefore also goes into the space after an empty hairline paragraph ahead of it, which the
 reader skips. Such a heading's variation turns its style's page break off, and the hairline
 starts the page instead (except at the top of the document, so page 1 is not left blank).
+
+### Manual image-flow and heading-spacing check (#333)
+
+Use a 480 × 240 PNG called `logo.png`, and save this as `book.md` beside it:
+
+```markdown
+Some text before the image.
+
+![](logo.png){width=25%}
+
+::: centre
+This paragraph is centred.
+:::
+
+![](logo.png){width=2in}
+
+![](logo.png){width=25%}
+
+## Chapter One
+
+![](logo.png){width=25%}
+
+- A list below an image.
+
+![](logo.png){width=2in}
+
+| A | B |
+|---|---|
+| C | D |
+```
+
+Save `book.css` with `.centre { text-align: center; } h2 { padding-top: 90pt; }`,
+then run `swifttext render book.md --css book.css --page-break-before h2 -o book.pages`.
+Open `book.pages` in Pages 16.0: every image must occupy its own vertical space,
+the centred paragraph must use the whole text column below the first image, the
+consecutive narrow images must stack, and the heading, list and table must start
+below their preceding image. Chapter One must start down its new page. Repeat
+with no width attribute (natural width), a naturally small PNG, and `width=100%`.
+
+Insert several lines before an image: it must move with the text. Select it and
+check that placement is inline with text. Save, close and reopen: the layout and
+image order must remain. Read the saved file with `swifttext pages book.pages --markdown -o
+roundtrip.md` and check image placement order. Automated tests inspect wrapping,
+parent storage and the attachment run table, plus read-back order; they do not
+prove the app's layout. Check a generated file in Pages before release.
 
 **Title-page styles.** Paragraphs in `::: title`, `subtitle`, `series`, `author` and
 `copyright` divs, and a `# … {.title}` heading, are set in the paragraph styles Title,
