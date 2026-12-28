@@ -23,6 +23,8 @@ enum PagesImageBuilder {
         let pathExtension: String
         /// The width it is drawn at; `nil` for one point per pixel.
         var width: MarkdownLength?
+        /// The alt text, written as this placement's accessibility description.
+        var alt = ""
     }
 
     /// Everything the writer needs to splice images into the document.
@@ -99,7 +101,8 @@ enum PagesImageBuilder {
 
             objects.append(IWAObject(identifier: imageID, type: 3005,
                                      payload: imageArchive(dataID: dataID, bodyStorageID: bodyStorageID,
-                                                           displayW: dispW, displayH: dispH, naturalW: natW, naturalH: natH)))
+                                                           displayW: dispW, displayH: dispH, naturalW: natW, naturalH: natH,
+                                                           alt: input.alt)))
             objects.append(IWAObject(identifier: attachmentID, type: 2003,
                                      payload: attachmentArchive(drawableID: imageID)))
             attachmentIDs.append(attachmentID)
@@ -112,7 +115,8 @@ enum PagesImageBuilder {
 
     /// `TSD.ImageArchive` (type 3005). Field layout dissected from a Pages-saved file.
     private static func imageArchive(dataID: UInt64, bodyStorageID: UInt64,
-                                     displayW: Float, displayH: Float, naturalW: Float, naturalH: Float) -> [UInt8] {
+                                     displayW: Float, displayH: Float, naturalW: Float, naturalH: Float,
+                                     alt: String) -> [UInt8] {
         // #1.#1 geometry: position {0,0}, size {displayW,displayH}, #3=3, #4=0.
         var geometry = ProtobufWriter()
         var pos = ProtobufWriter(); pos.fixed32Field(1, Float(0).bitPattern); pos.fixed32Field(2, Float(0).bitPattern)
@@ -135,6 +139,7 @@ enum PagesImageBuilder {
         drawable.bytesField(3, wrap.bytes)
         drawable.varintField(5, 0)
         drawable.varintField(7, 1)
+        if !alt.isEmpty { drawable.stringField(8, alt) }   // accessibility description
         drawable.varintField(12, 0)
         drawable.varintField(13, 0)
 

@@ -50,7 +50,7 @@ Status as built (all validated opening + rendering in Pages 14.5; 214 tests gree
 | Block quotes | indented + italic with a left bar (a real style overwritten with a Body copy); reads back as `>` (style identifier `swifttext-block-quote`) | ✅ |
 | Alerts (`> [!NOTE]`, `> [!WARNING] Title`, any `[!KIND]`) | a native Borders & Rules box: tinted fill + coloured left border, one box over all its paragraphs, spaced in `em` like the CSS (see "Alert boxes" below); reads back as `> [!KIND] Title` | ✅ (DOCX: paragraph borders + shading, [DOCX_WRITING.md](DOCX_WRITING.md)) |
 | Horizontal rule | an empty "Rule" paragraph whose bottom border spans the column (like CSS `hr`); reads back as `---` | ✅ |
-| Images | alone in a paragraph: embedded and drawn inline, `{width=…}` honoured (see "Title pages and block layout"); mixed with text or missing: italic placeholder text (alt or `[image]`) | ✅ |
+| Images | alone in a paragraph: embedded and drawn inline, `{width=…}` honoured (see "Title pages and block layout"), alt text written as the accessibility description; mixed with text or missing: italic placeholder text (alt or `[image]`) | ✅ |
 | Classes on fenced divs and headings (`::: centre`, `# T {.title}`) | alignment and space above from `--css`; title-page paragraph styles (see "Title pages and block layout") | ◐ (DOCX ignores them) |
 | Links | **clickable** hyperlink (TSWP type 2032 object + `#11` smart-field run table) + underline | ✅ |
 | Tables | **native iWork (`TST`) grid** (header row styled, **per-column alignment** from `:--`/`:-:`/`--:`, **in-cell `**bold**`/`*italic*`/`~~strike~~`** that composes with alignment), any number per document; reads back as a Markdown table | ✅ |

@@ -336,7 +336,7 @@ final class PagesParser {
 		let charRuns = characterRuns(storage, store: store)
 		let levels = listLevels(storage)
 		let listStyles = listStyleRuns(storage)
-		let anchorNames = attachmentImageNames(in: storage, text: text, catalog: catalog)
+		let anchorImages = attachmentImages(in: storage, text: text, catalog: catalog)
 		let anchorTables = attachmentTableGrids(in: storage, text: text, store: store)
 		let footnoteRefs = footnoteStorageIDs.isEmpty
 			? []
@@ -346,7 +346,7 @@ final class PagesParser {
 		// paragraph. Run-table character indices are UTF-16 offsets (Cocoa text),
 		// so offsets are tracked in UTF-16 units.
 		var current = String.UnicodeScalarView()
-		var currentAttachments = [String?]()
+		var currentAttachments = [PagesImageCatalog.PlacedImage?]()
 		var currentTables = [PagesDocument.Paragraph.Table]()
 		var currentEmphasis = [PagesDocument.Paragraph.EmphasisSpan]()
 		var currentFootnotes = [PagesDocument.Paragraph.FootnoteMarker]()
@@ -388,7 +388,7 @@ final class PagesParser {
 				fontSize: style.fontSize,
 				bold: style.bold,
 				headingLevel: style.traits.headingLevel,
-				attachmentReferences: currentAttachments,
+				attachmentReferences: currentAttachments.map { $0?.referenceName },
 				emphasis: currentEmphasis,
 				links: paragraphLinks,
 				listLevel: listLevel,
@@ -399,7 +399,8 @@ final class PagesParser {
 				isBlockQuote: style.traits.isBlockQuote,
 				callout: style.traits.callout,
 				isRule: style.traits.isRule,
-				titlePageRole: style.traits.titlePageRole
+				titlePageRole: style.traits.titlePageRole,
+				attachmentDescriptions: currentAttachments.map { $0?.accessibilityDescription }
 			))
 			current = String.UnicodeScalarView()
 			currentAttachments = []
@@ -447,7 +448,7 @@ final class PagesParser {
 				paragraphStartUTF16 = utf16Offset
 			} else {
 				if scalar == "\u{FFFC}" {
-					currentAttachments.append(anchorNames[utf16Offset])
+					currentAttachments.append(anchorImages[utf16Offset])
 					if let grid = anchorTables[utf16Offset] { currentTables.append(grid) }
 				}
 				if currentEmphasis.isEmpty || currentEmphasis.last?.bold != activeBold
@@ -472,9 +473,9 @@ final class PagesParser {
 	}
 
 	/// Maps each inline-attachment anchor (`U+FFFC`, by UTF-16 offset) to the
-	/// reference name of the content image it shows, when it shows one. Anchors
+	/// content image it shows, when it shows one. Anchors
 	/// for text boxes, smart fields, etc. resolve to nothing.
-	private func attachmentImageNames(in storage: IWAObject, text: String, catalog: PagesImageCatalog) -> [Int: String] {
+	private func attachmentImages(in storage: IWAObject, text: String, catalog: PagesImageCatalog) -> [Int: PagesImageCatalog.PlacedImage] {
 		var anchorOffsets = Set<Int>()
 		var offset = 0
 		for scalar in text.unicodeScalars {
@@ -487,22 +488,22 @@ final class PagesParser {
 		// the other run tables; rather than hard-code its field number, scan every
 		// run-table-shaped field and keep entries at an anchor offset whose
 		// reference resolves to a content image.
-		var names = [Int: String]()
+		var images = [Int: PagesImageCatalog.PlacedImage]()
 		let message = ProtobufMessage(storage.payload)
 		for field in message.fields {
 			guard case .lengthDelimited(let bytes) = field.value else { continue }
 			for entry in ProtobufMessage(bytes).messages(IWork.runEntryField) {
 				guard let rawIndex = entry.varint(IWork.runCharIndexField) else { continue }
 				let index = Int(rawIndex)
-				guard anchorOffsets.contains(index), names[index] == nil else { continue }
+				guard anchorOffsets.contains(index), images[index] == nil else { continue }
 				guard let reference = entry.message(IWork.runStyleRefField),
 				      let objectID = reference.varint(IWork.referenceIdentifierField) else { continue }
-				if let name = catalog.imageReferenceName(forAttachment: objectID) {
-					names[index] = name
+				if let image = catalog.placedImage(forAttachment: objectID) {
+					images[index] = image
 				}
 			}
 		}
-		return names
+		return images
 	}
 
 	/// Maps each inline-attachment anchor (`U+FFFC`, by UTF-16 offset) to the native
