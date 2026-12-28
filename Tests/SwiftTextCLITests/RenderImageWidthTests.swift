@@ -22,7 +22,12 @@ struct RenderImageWidthTests {
 		("25%", printableWidth / 4),
 		("120", 90),
 		("120px", 90),
-		("3cm", threeCentimetres)
+		("3cm", threeCentimetres),
+		("30mm", threeCentimetres),
+		("120q", threeCentimetres),
+		("2in", 144),
+		("100pt", 100),
+		("9pc", 108)
 	]
 
 	// MARK: - Through the CLI's print stylesheet
@@ -30,9 +35,7 @@ struct RenderImageWidthTests {
 	@Test("An authored width is the painted width", .timeLimit(.minutes(2)), arguments: ["swift", "webkit"], authoredWidths)
 	func authoredWidth(engine: String, width: (value: String, points: Double)) async throws {
 		let painted = try await renderMarkdown("![A](red.png){width=\(width.value)}", engine: engine)
-		withKnownIssue("#328: the print stylesheet's width: 100% replaces the authored width") {
-			#expect(abs(painted - width.points) < 2, "\(engine) \(width.value): painted \(painted) pt, expected \(width.points) pt")
-		}
+		#expect(abs(painted - width.points) < 2, "\(engine) \(width.value): painted \(painted) pt, expected \(width.points) pt")
 	}
 
 	@Test("An unsized image fills the printable width", .timeLimit(.minutes(2)), arguments: ["swift", "webkit"])
@@ -59,7 +62,7 @@ struct RenderImageWidthTests {
 
 	/// The same `<img>` without the `width: 100%` rule, so the engine's reading of
 	/// the attribute shows.
-	@Test("The width attribute knows pixels and percent only", .timeLimit(.minutes(2)), arguments: ["swift", "webkit"], authoredWidths)
+	@Test("The width attribute knows pixels and percent only", .timeLimit(.minutes(2)), arguments: ["swift", "webkit"], authoredWidths.prefix(4))
 	func widthAttribute(engine: String, width: (value: String, points: Double)) async throws {
 		// 3cm is read as 3 pixels.
 		let expected = width.value == "3cm" ? 2.25 : width.points

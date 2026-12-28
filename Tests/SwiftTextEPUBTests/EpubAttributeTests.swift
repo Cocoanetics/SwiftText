@@ -112,7 +112,7 @@ struct EpubAttributeTests {
 		let files = MarkdownToEpub.makeFiles("# ![Logo](logo.png){.logo width=100}", metadata: fixedMetadata(), options: EpubOptions())
 		let chapter = string(file(files, "OEBPS/text/ch001.xhtml"))
 		#expect(chapter.contains("<title>Logo</title>"))
-		#expect(chapter.contains(#"<h1 id="logo"><img src="logo.png" alt="Logo" class="logo" width="100" /></h1>"#))
+		#expect(chapter.contains(#"<h1 id="logo"><img src="logo.png" alt="Logo" class="logo" style="width: 100px" /></h1>"#))
 		#expect(chapter.contains(#"<section epub:type="chapter" role="doc-chapter">"#))
 		#expect(string(file(files, "OEBPS/nav.xhtml")).contains(">Logo</a>"))
 	}
@@ -147,7 +147,7 @@ struct EpubAttributeTests {
 		let thanks = string(file(files, "OEBPS/text/ch002.xhtml"))
 		#expect(thanks.contains(#"<h1 id="thanks" class="unlisted">Thanks</h1>"#))
 		let main = string(file(files, "OEBPS/text/ch003.xhtml"))
-		#expect(main.contains(#"<img src="mark.svg" alt="A mark" class="centre" width="35%" height="42" />"#))
+		#expect(main.contains(#"<img src="mark.svg" alt="A mark" class="centre" style="width: 35%" height="42" />"#))
 		#expect(main.contains(#"<div class="book centre">"#))
 		#expect(!main.contains(":::"))
 		for path in ["OEBPS/nav.xhtml", "OEBPS/toc.ncx"] {

@@ -104,11 +104,19 @@ public struct MarkdownAttributes: Sendable {
 	}
 
 	/// HTML attribute values, always escaped independently of raw-HTML policy.
-	public var html: String {
+	public var html: String { html(image: false) }
+
+	/// The attributes of an `<img>`. The width is an inline style: HTML's `width`
+	/// attribute reads `3cm` as 3 pixels, and any stylesheet rule overrides it.
+	var imageHTML: String { html(image: true) }
+
+	private func html(image: Bool) -> String {
 		var pairs: [(String, String)] = []
 		if let id { pairs.append(("id", id)) }
 		if !classes.isEmpty { pairs.append(("class", classes.joined(separator: " "))) }
-		if let width { pairs.append(("width", width)) }
+		if image {
+			if let cssWidth = width.flatMap(MarkdownLength.imageWidthCSS) { pairs.append(("style", "width: \(cssWidth)")) }
+		} else if let width { pairs.append(("width", width)) }
 		if let height { pairs.append(("height", height)) }
 		return pairs.map { key, value in
 			let escaped = value.replacingOccurrences(of: "&", with: "&amp;")

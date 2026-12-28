@@ -29,10 +29,24 @@ public enum MarkdownLength: Sendable, Equatable {
 	/// length, where a number without a unit is CSS pixels as in HTML. `nil` for zero,
 	/// negative, font-relative or malformed values, which leave the image at its own size.
 	public init?(imageDimension value: String) {
-		guard let (number, unit) = Self.split(value), number > 0 else { return nil }
+		guard let (number, unit) = Self.imageDimension(value) else { return nil }
 		if unit == "%" { self = .percent(number); return }
 		guard let factor = Self.pointsPerUnit[unit.isEmpty ? "px" : unit] else { return nil }
 		self = .points(number * factor)
+	}
+
+	/// A validated image width for inline CSS, preserving the authored unit.
+	static func imageWidthCSS(_ value: String) -> String? {
+		guard let (_, unit) = imageDimension(value) else { return nil }
+		let text = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+		return text + (unit.isEmpty ? "px" : "")
+	}
+
+	private static func imageDimension(_ value: String) -> (number: Double, unit: String)? {
+		guard let (number, unit) = split(value), number > 0 else { return nil }
+		if unit == "%" { return (number, unit) }
+		guard let factor = pointsPerUnit[unit.isEmpty ? "px" : unit], (number * factor).isFinite else { return nil }
+		return (number, unit)
 	}
 
 	/// The length in points.
@@ -53,7 +67,7 @@ public enum MarkdownLength: Sendable, Equatable {
 	private static func split(_ value: String) -> (number: Double, unit: String)? {
 		let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
 		let digits = text.prefix { $0.isASCII && ($0.isNumber || "+-.".contains($0)) }
-		guard let number = Double(digits), number.isFinite else { return nil }
+		guard digits.last?.isNumber == true, let number = Double(digits), number.isFinite else { return nil }
 		return (number, text.dropFirst(digits.count).lowercased())
 	}
 }

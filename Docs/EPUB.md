@@ -129,7 +129,9 @@ after it. Content before the first chapter heading stays `frontmatter`. The
 "Beginning" landmark points at the first `bodymatter` chapter. The cover's SVG
 wrapper carries `role="img"` and `aria-label="Cover: <title>"`.
 
-Image attributes emit `id`, `class`, `width` and `height` on `<img>`. Fenced divs
+Image attributes emit `id`, `class` and `height` on `<img>`, and validated positive
+`width` values as inline CSS, so they win over stylesheet width rules. Widths accept
+percent, pixels (`120`, `120px`) or `pt`, `pc`, `in`, `cm`, `mm`, `q`. Fenced divs
 become `<div>` in HTML, EPUB and PDF, with Markdown parsed inside; `::: centre`
 is shorthand for `::: {.centre}`, and divs can nest. DOCX keeps the content and
 images while consuming the attributes and div fences, without applying CSS

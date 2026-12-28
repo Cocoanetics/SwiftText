@@ -39,6 +39,8 @@ output is the input's name with `.html`. HTML input isn't accepted; use `pdf`.
   whose printed numbers must survive; ids without a number keep the running one.
 - `--link-citations` makes `[n]` references clickable to the list item that
   starts with `[n]`.
+- `![](logo.png){width=3cm}` sets an image's width in HTML, PDF and EPUB:
+  positive percent, pixels (`120`, `120px`) or `pt`, `pc`, `in`, `cm`, `mm`, `q`.
 - `--css style.css` appends custom CSS (HTML, PDF, EPUB). DOCX takes
   only its alert-box colours; Pages also text alignment and the layout of classes.
 
