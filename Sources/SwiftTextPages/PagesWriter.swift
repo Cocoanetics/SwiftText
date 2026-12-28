@@ -86,7 +86,7 @@ public final class PagesWriter {
 			   let bytes = try? [UInt8](Data(contentsOf: baseURL.appendingPathComponent(ref.source))), !bytes.isEmpty {
 				let base = Self.imageBaseName(source.deletingPathExtension().lastPathComponent)
 				let ext = source.pathExtension.isEmpty ? "png" : source.pathExtension.lowercased()
-				imageInputs.append(.init(bytes: bytes, baseName: base, pathExtension: ext, width: ref.width))
+				imageInputs.append(.init(bytes: bytes, baseName: base, pathExtension: ext, width: ref.width, alt: ref.alt))
 				imageParagraphIndices.append(index)
 			} else {
 				paragraphs[index].text = ref.alt.isEmpty ? "[image]" : ref.alt

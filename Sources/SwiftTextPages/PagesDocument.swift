@@ -43,7 +43,7 @@ public struct PagesDocument {
 
 	/// A placed content image and the name used to reference it.
 	public struct ImageAsset {
-		/// The cleaned, document-unique name used in Markdown (`![](referenceName)`)
+		/// The cleaned, document-unique name used in Markdown (`![alt](referenceName)`)
 		/// and as the output file name when extracting.
 		public let referenceName: String
 		/// The image's file name inside the package's `Data/` folder.
@@ -74,6 +74,9 @@ public struct PagesDocument {
 		/// `text`, in order. `nil` marks a non-image attachment (text box, smart
 		/// field, …) so it renders as nothing.
 		public var attachmentReferences: [String?]
+		/// The accessibility description (alt text) of each attachment, parallel to
+		/// `attachmentReferences`. `nil`, or no entry, where there is none.
+		public var attachmentDescriptions: [String?]
 		/// Character-emphasis spans over `text`, sorted by `start` (a paragraph-
 		/// relative UTF-16 offset); each applies until the next span.
 		public var emphasis: [EmphasisSpan]
@@ -154,7 +157,8 @@ public struct PagesDocument {
 			isBlockQuote: Bool = false,
 			callout: Callout? = nil,
 			isRule: Bool = false,
-			titlePageRole: PagesTitlePageRole? = nil
+			titlePageRole: PagesTitlePageRole? = nil,
+			attachmentDescriptions: [String?] = []
 		) {
 			self.text = text
 			self.fontSize = fontSize
@@ -172,6 +176,7 @@ public struct PagesDocument {
 			self.callout = callout
 			self.isRule = isRule
 			self.titlePageRole = titlePageRole
+			self.attachmentDescriptions = attachmentDescriptions
 		}
 
 		/// A footnote reference at a paragraph-relative UTF-16 offset.
@@ -223,7 +228,7 @@ public struct PagesDocument {
 		/// Renders the paragraph text: soft line breaks become newlines and
 		/// surrounding whitespace is trimmed. When `applyingEmphasis` is set, runs
 		/// are wrapped in `**`/`*`/`***`/`<u>`; when `inliningImages` is set, image
-		/// anchors become `![](reference)` (both off for plain text).
+		/// anchors become `![alt](reference)` (both off for plain text).
 		/// `suppressingUniformEmphasis` drops any emphasis that covers the entire
 		/// paragraph uniformly — that styling restates the paragraph's own style
 		/// (a bold heading style, say) rather than marking up a span within it, so
@@ -331,7 +336,8 @@ public struct PagesDocument {
 					flushRun()
 					if inliningImages, anchorIndex < attachmentReferences.count,
 					   let reference = attachmentReferences[anchorIndex] {
-						output += "![](\(reference))"
+						let description = anchorIndex < attachmentDescriptions.count ? attachmentDescriptions[anchorIndex] : nil
+						output += "![\(PagesDocument.markdownAltText(description ?? ""))](\(reference))"
 					}
 					anchorIndex += 1
 				default:
@@ -368,6 +374,18 @@ public struct PagesDocument {
 		public func codeText() -> String {
 			String(String.UnicodeScalarView(text.unicodeScalars.map { $0 == "\u{2028}" ? "\n" : $0 }))
 		}
+	}
+
+	/// Escapes an image description for use between the brackets of `![…](…)`, so that it
+	/// parses back to the same text. Line breaks become spaces: a blank line would end
+	/// the image's paragraph.
+	static func markdownAltText(_ description: String) -> String {
+		var output = ""
+		for character in description.split(whereSeparator: \.isNewline).joined(separator: " ") {
+			if "\\`*_[]<&~".contains(character) { output.append("\\") }
+			output.append(character)
+		}
+		return output
 	}
 
 	/// Wraps `text`'s non-whitespace core in the Markdown emphasis markers for the

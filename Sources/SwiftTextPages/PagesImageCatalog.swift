@@ -20,6 +20,13 @@ struct PagesImageCatalog {
 		let referenceName: String
 	}
 
+	/// A content image as one attachment shows it.
+	struct PlacedImage {
+		let referenceName: String
+		/// The placement's own accessibility description (alt text), if it has one.
+		let accessibilityDescription: String?
+	}
+
 	/// Content images in stable order, each with a unique `referenceName`.
 	let assets: [Asset]
 
@@ -54,11 +61,13 @@ struct PagesImageCatalog {
 		self.referenceNameByDataID = referenceNames
 	}
 
-	/// The reference name of the content image displayed by a text attachment,
-	/// or `nil` when the attachment is not an image (a text box, smart field, …).
-	func imageReferenceName(forAttachment objectID: UInt64) -> String? {
-		guard let dataID = resolveDataID(objectID, depth: 0) else { return nil }
-		return referenceNameByDataID[dataID]
+	/// The content image displayed by a text attachment, or `nil` when the attachment
+	/// is not an image (a text box, smart field, …).
+	func placedImage(forAttachment objectID: UInt64) -> PlacedImage? {
+		guard let (dataID, drawable) = resolveImage(objectID, depth: 0),
+		      let referenceName = referenceNameByDataID[dataID] else { return nil }
+		return PlacedImage(referenceName: referenceName,
+		                   accessibilityDescription: Self.accessibilityDescription(ofImage: drawable))
 	}
 
 	// MARK: Registry
@@ -85,8 +94,9 @@ struct PagesImageCatalog {
 	/// Follows an attachment to the content image it shows: it inspects the
 	/// object's direct data references, then follows the field-1 attachment →
 	/// drawable link. Deliberately shallow so it never wanders the wider graph
-	/// (e.g. into a text box's contents).
-	private func resolveDataID(_ objectID: UInt64, depth: Int) -> UInt64? {
+	/// (e.g. into a text box's contents). Returns the data id and the object that
+	/// carries it.
+	private func resolveImage(_ objectID: UInt64, depth: Int) -> (dataID: UInt64, drawable: ProtobufMessage)? {
 		guard depth <= 3, let object = store.object(objectID) else { return nil }
 		let message = ProtobufMessage(object.payload)
 
@@ -96,7 +106,7 @@ struct PagesImageCatalog {
 			if case .lengthDelimited(let bytes) = field.value,
 			   let value = ProtobufMessage(bytes).varint(1),
 			   referenceNameByDataID[value] != nil {
-				return value
+				return (value, message)
 			}
 		}
 
@@ -104,9 +114,21 @@ struct PagesImageCatalog {
 		if let linkBytes = message.bytes(1),
 		   let next = ProtobufMessage(linkBytes).varint(1),
 		   store.object(next) != nil {
-			return resolveDataID(next, depth: depth + 1)
+			return resolveImage(next, depth: depth + 1)
 		}
 		return nil
+	}
+
+	/// The accessibility description of an image drawable: field 8 of its
+	/// `TSD.DrawableArchive` super message (field 1). The super message is recognized
+	/// by its geometry (field 1) carrying a size (field 2) of two floats, so that a
+	/// string at the same place in some other structure isn't taken for a description.
+	private static func accessibilityDescription(ofImage image: ProtobufMessage) -> String? {
+		guard let drawable = image.message(1),
+		      let size = drawable.message(1)?.message(2), size.float(1) != nil, size.float(2) != nil,
+		      let bytes = drawable.bytes(8),
+		      let description = String(bytes: bytes, encoding: .utf8), !description.isEmpty else { return nil }
+		return description
 	}
 
 	// MARK: Naming helpers (shared with the file-listing fallback)

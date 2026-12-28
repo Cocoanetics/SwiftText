@@ -105,8 +105,8 @@ struct PagesCalloutTests {
 		let url = directory.appendingPathComponent("box.pages")
 		try MarkdownToPages.convert(markdown, to: url, baseURL: directory)
 		let file = try PagesFile(url: url)
-		// Pages read-back currently omits image alt text and width attributes.
-		let expected = markdown.replacingOccurrences(of: "![Signature](signature.png){width=40%}", with: "![](signature.png)")
+		// Pages read-back omits the width attribute.
+		let expected = markdown.replacingOccurrences(of: "![Signature](signature.png){width=40%}", with: "![Signature](signature.png)")
 		#expect(file.markdown() == expected)
 		let document = file.markdownDocument()
 		#expect(document.childCount == 1)
@@ -118,6 +118,7 @@ struct PagesCalloutTests {
 		let imageParagraph = try #require(alert.body.dropFirst().first as? Paragraph)
 		let readImage = try #require(imageParagraph.child(at: 0) as? Image)
 		#expect(readImage.source == "signature.png")
+		#expect(readImage.plainText == "Signature")
 		#expect((alert.body.last as? Paragraph)?.plainText == "A. Writer")
 		let extracted = try file.extractImages(to: directory.appendingPathComponent("extracted"))
 		let extractedImage = try #require(extracted.first)

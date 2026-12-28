@@ -134,7 +134,8 @@ Features:
   fills, list-bullet glyphs) are filtered out by default, and files are written
   under cleaned names (pass `includingThumbnailsAndAssets: true` to get everything)
 - **Inline image references** in Markdown: each inline image becomes a
-  `![](name)` link at its position in the text, and the name matches the file
+  `![alt](name)` link at its position in the text, with the image's accessibility
+  description as its alt text, and the name matches the file
   `extractImages`/`--save-images` writes — so saving images alongside the
   Markdown yields working links. (Floating, non-inline images aren't linked but
   are still extracted.)

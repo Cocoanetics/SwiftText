@@ -1,4 +1,5 @@
 import Foundation
+import Markdown
 import Testing
 
 @testable import SwiftTextPages
@@ -148,7 +149,7 @@ struct PagesImageTests {
 		// Round-trips: the parser recovers an image reference and re-emits `![...]`.
 		let file = try PagesFile(url: out)
 		#expect(file.document.imageAssets.count == 1)
-		#expect(file.markdown().contains("!["))
+		#expect(file.markdown().contains("![a picture](pic.png)"))
 
 		// Extracts: the original bytes come back out to disk.
 		let extracted = try file.extractImages(to: dir.appendingPathComponent("out"))
@@ -192,6 +193,64 @@ struct PagesImageTests {
 		let out = dir.appendingPathComponent("doc.pages")
 		try MarkdownToPages.convert("![](second.png){width=25%}\n\n![](first.png){width=2in}\n\n![](second.png){width=1in}", to: out, baseURL: dir)
 		#expect(try PagesFile(url: out).markdown() == "![](second.png)\n\n![](first.png)\n\n![](second.png)")
+	}
+
+	@Test("Each placed image keeps its own alt text as its accessibility description")
+	func altTextRoundTrips() throws {
+		let dir = FileManager.default.temporaryDirectory.appendingPathComponent("img-\(UUID().uuidString)")
+		try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+		defer { try? FileManager.default.removeItem(at: dir) }
+		try Self.onePixelPNG.write(to: dir.appendingPathComponent("pic.png"))
+		let out = dir.appendingPathComponent("doc.pages")
+		let markdown = #"""
+			![The app: a QR code](pic.png)
+
+			![Größe \[A\] \*x\* a\_b\_c \`d\` \<e> \&amp; \~\~f\~\~ g\\h](pic.png)
+
+			![](pic.png)
+			"""#
+		let descriptions = ["The app: a QR code", #"Größe [A] *x* a_b_c `d` <e> &amp; ~~f~~ g\h"#, nil]
+
+		try MarkdownToPages.convert(markdown, to: out, baseURL: dir)
+
+		let index = try #require(try IWAContainer.entries(at: out, prefix: "Index/Document.iwa").first)
+		let images = try IWAArchive.objects(from: index.data).filter { $0.type == 3005 }.sorted { $0.identifier < $1.identifier }
+		let drawables = try images.map { TSD_DrawableArchive(try #require(ProtobufMessage($0.payload).message(1))) }
+		#expect(drawables.map(\.accessibilityDescription) == descriptions)
+
+		let file = try PagesFile(url: out)
+		#expect(file.markdown() == markdown)
+		let readBack = file.markdownDocument().children.compactMap { $0.child(at: 0) as? Markdown.Image }
+		#expect(readBack.map(\.plainText) == descriptions.map { $0 ?? "" })
+	}
+
+	@Test("A description's line breaks don't end the image's paragraph")
+	func multilineDescription() {
+		#expect(PagesDocument.markdownAltText("One\n\nTwo\u{2028}Three") == "One Two Three")
+	}
+
+	@Test("A string outside a drawable's super message isn't taken for a description")
+	func unrelatedStringIsNoDescription() throws {
+		func description(ofDrawable drawable: [UInt8]) throws -> String? {
+			let registry = IWAWriter.bytesField(3, IWAWriter.varintField(1, 900) + IWAWriter.stringField(4, "photo-5.png"))
+			let image = IWAWriter.bytesField(1, drawable) + IWAWriter.bytesField(11, IWAWriter.varintField(1, 900))
+			let file = IWAWriter.iwaFile([
+				.init(identifier: 2, type: 11006, payload: registry),
+				.init(identifier: 51, type: 3005, payload: image)
+			])
+			var store = IWAObjectStore()
+			for object in try IWAArchive.objects(from: file) { store.add(object) }
+			let catalog = PagesImageCatalog(store: store)
+			return try #require(catalog.placedImage(forAttachment: 51)).accessibilityDescription
+		}
+		var size = ProtobufWriter()
+		size.fixed32Field(1, Float(10).bitPattern)
+		size.fixed32Field(2, Float(10).bitPattern)
+		let geometry = IWAWriter.bytesField(1, IWAWriter.bytesField(2, size.bytes))
+		#expect(try description(ofDrawable: geometry + IWAWriter.stringField(8, "A photo")) == "A photo")
+		#expect(try description(ofDrawable: geometry) == nil)
+		#expect(try description(ofDrawable: geometry + IWAWriter.bytesField(8, [0xFF, 0xFE])) == nil)
+		#expect(try description(ofDrawable: IWAWriter.stringField(8, "Something else")) == nil)
 	}
 
 	@Test("Inline images are scaled to the column width, then to one page's height")

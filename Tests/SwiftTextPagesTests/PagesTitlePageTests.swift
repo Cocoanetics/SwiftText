@@ -91,7 +91,7 @@ struct PagesTitlePageTests {
 		#expect(abs(size.width - expected) < 0.01)
 		#expect(abs(size.height - expected / 2) < 0.01)
 		#expect(written.dataFiles == [image])
-		#expect(written.file.markdown() == "![](pic.png)")
+		#expect(written.file.markdown() == "![Logo](pic.png)")
 	}
 
 	@Test("An image in an alert box keeps its width")
