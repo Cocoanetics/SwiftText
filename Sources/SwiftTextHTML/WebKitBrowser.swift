@@ -103,6 +103,8 @@ package class WebKitBrowser: NSObject, WKNavigationDelegate {
 	package var pageSideMargins: PageSizeRule.PageSideMargins?
 	/// The physical pages' margins, including named runs and inserted blank pages.
 	package var printedPageMargins: [PDFPageMargins] = []
+	/// The physical pages' `@page` names, `nil` for the default page; empty when no named run was printed.
+	package var printedPageNames: [String?] = []
 
 	// MARK: - Package Interface
 

@@ -12,7 +12,7 @@ import SwiftTextCSS
 
 /// The CSS Paged Media margin boxes this engine supports (the three per edge
 /// on the top and bottom edges; corners and the left/right edges are not).
-enum MarginBoxArea: String, CaseIterable {
+package enum MarginBoxArea: String, CaseIterable {
 	case topLeft = "top-left"
 	case topCenter = "top-center"
 	case topRight = "top-right"
@@ -20,7 +20,7 @@ enum MarginBoxArea: String, CaseIterable {
 	case bottomCenter = "bottom-center"
 	case bottomRight = "bottom-right"
 
-	var isTop: Bool {
+	package var isTop: Bool {
 		switch self {
 		case .topLeft, .topCenter, .topRight: return true
 		case .bottomLeft, .bottomCenter, .bottomRight: return false
@@ -190,6 +190,14 @@ private func renderedText(_ parts: [ContentPart], pageIndex: Int, totalPages: In
 
 // MARK: - Resolution
 
+/// The rules that apply to page `pageIndex` (0-based) on the named page `pageName`, in cascade order.
+private func matchingRules(_ rules: [PageRule], pageIndex: Int, pageName: String?) -> [PageRule] {
+	// Stable sort: ascending specificity, source order within equal specificity, so later wins.
+	rules.filter { $0.selector.matches(pageIndex: pageIndex, pageName: pageName) }
+		.enumerated().sorted { ($0.element.selector.specificity, $0.offset) < ($1.element.selector.specificity, $1.offset) }
+		.map(\.element)
+}
+
 /// Resolve every margin box that applies to page `pageIndex` (0-based), given
 /// the final page count. Declarations from every matching rule are merged per
 /// box, in source order, so an unqualified base rule and a later `:first`
@@ -197,10 +205,7 @@ private func renderedText(_ parts: [ContentPart], pageIndex: Int, totalPages: In
 /// clearing `content` while the base rule's `font-size` still applies).
 func resolveMarginBoxes(_ rules: [PageRule], pageIndex: Int, totalPages: Int, rootStyle: ComputedStyle, rootFontSize: Double,
                         pageName: String? = nil, strings: [String: [String]] = [:]) -> [ResolvedMarginBox] {
-	// Stable sort: ascending specificity, source order within equal specificity, so later wins.
-	let matching = rules.filter { $0.selector.matches(pageIndex: pageIndex, pageName: pageName) }
-		.enumerated().sorted { ($0.element.selector.specificity, $0.offset) < ($1.element.selector.specificity, $1.offset) }
-		.map(\.element)
+	let matching = matchingRules(rules, pageIndex: pageIndex, pageName: pageName)
 	guard !matching.isEmpty else { return [] }
 
 	var result: [ResolvedMarginBox] = []
@@ -222,4 +227,50 @@ func resolveMarginBoxes(_ rules: [PageRule], pageIndex: Int, totalPages: Int, ro
 		result.append(ResolvedMarginBox(area: area, text: text, style: style))
 	}
 	return result
+}
+
+// MARK: - Typography for other renderers
+
+/// The font and color an author's `@page` margin boxes ask for, for a renderer that
+/// draws its own running heads and page numbers (the CLI's WebKit engine).
+package struct MarginBoxTypography {
+	package struct Style: Equatable {
+		/// The `font-family` list, empty when the author set none.
+		package var families: [String] = []
+		package var pointSize = 9.0
+		package var isItalic = false
+		package var isBold = false
+		/// sRGB components, `nil` when the author set no color.
+		package var color: RGBA?
+
+		package init() {}
+	}
+
+	private let rules: [PageRule]
+
+	package init(css: String? = nil) {
+		rules = css.map { parsePageRules([$0]) } ?? []
+	}
+
+	/// The style of `area` on page `pageIndex` (0-based); what the author left out keeps `Style`'s defaults.
+	package func style(for area: MarginBoxArea, pageIndex: Int, pageName: String? = nil) -> Style {
+		var style = Style()
+		let declarations = matchingRules(rules, pageIndex: pageIndex, pageName: pageName).flatMap { $0.marginBoxes[area] ?? [] }
+		guard !declarations.isEmpty else { return style }
+		let pointsPerPixel = 0.75
+		var parent = ComputedStyle.initial
+		parent.fontFamily = []
+		parent.fontSize = style.pointSize / pointsPerPixel
+		// No CSS color has a negative component, so an unchanged value means none was set.
+		let unset = RGBA(-1, -1, -1, 1)
+		parent.color = unset
+		let ranked = declarations.filter { !$0.important } + declarations.filter(\.important)
+		let computed = applyDeclarations(ranked, inheriting: parent, rootFontSize: ComputedStyle.initial.fontSize)
+		style.families = computed.fontFamily
+		style.pointSize = computed.fontSize * pointsPerPixel
+		style.isItalic = computed.fontStyle != .normal
+		style.isBold = computed.fontWeight > 500
+		style.color = computed.color == unset ? nil : computed.color
+		return style
+	}
 }

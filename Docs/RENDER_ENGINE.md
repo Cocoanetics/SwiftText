@@ -129,9 +129,14 @@ metrics — no embedding needed.
   are omitted, with one warning per render (written to stderr by the CLI).
   Increase the relevant `@page` margin or reduce the margin-box font size to
   retain them. The CLI's WebKit engine also preserves authored margins, placing
-  its headers and page numbers inside those strips. It omits furniture with one
-  warning per render when the strip is smaller than its 14pt text box; it does
-  not enlarge the margins. WebKit uses the first printed page's top and bottom
+  its headers and page numbers inside those strips. They take `font-family`
+  (installed fonts, not `@font-face`), `font-style`, `font-weight`, `font-size`
+  and `color` from the margin box they occupy: `@top-left` (title), `@top-right`
+  (chapter) and `@bottom-center` (number), or with `--mirrored-heads`
+  `@bottom-left`/`@bottom-right` for the number. The default is the system font
+  at 9pt in dark gray. It omits furniture with one warning per render when the
+  strip is smaller than the text (14pt for the default font); it does not
+  enlarge the margins. WebKit uses the first printed page's top and bottom
   margins throughout each print run (including each named-page run), whereas
   the Swift engine supports different vertical margins on individual pages.
 - Images: JPEG, and PNG in every colour type — palette, alpha and interlaced
