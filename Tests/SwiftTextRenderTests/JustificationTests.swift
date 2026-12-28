@@ -38,6 +38,41 @@ struct JustificationTests {
 		return nil
 	}
 
+	@Test(arguments: ["normal", "pre-line", "pre-wrap", "pre"])
+	func forcedBreakEndsJustification(whiteSpace: String) async throws {
+		let separator = whiteSpace == "normal" ? "<br>" : "\n"
+		let body = "Short line here." + separator + separator
+			+ "Another sentence follows this one and it is long enough to wrap onto several lines with a short end."
+		let style = "width: 220px; white-space: \(whiteSpace); text-indent: 12px; line-height: 24px; word-spacing: 2px; "
+		let result = try await lines(body, style: style + "text-align: justify")
+		let natural = try await lines(body, style: style + "text-align: start")
+		#expect(result.count == natural.count)
+		#expect(result.count >= 3)
+		let blank = try #require(result.dropFirst().first)
+		#expect(blank.fragments.isEmpty)
+		#expect(abs(blank.height - 24) < 0.01)
+		// Both the forced-break line and paragraph-final line retain every
+		// natural position, including indentation and interword spacing.
+		for index in [0, result.count - 1] {
+			let actual = result[index]
+			let expected = natural[index]
+			#expect(abs(actual.width - expected.width) < 0.01)
+			#expect(abs(actual.y - expected.y) < 0.01)
+			#expect(actual.fragments.count == expected.fragments.count)
+			for (fragment, reference) in zip(actual.fragments, expected.fragments) {
+				#expect(abs(fragment.x - reference.x) < 0.01)
+				#expect(abs(fragment.width - reference.width) < 0.01)
+			}
+		}
+		if whiteSpace != "pre" {
+			#expect(result.count > 3)
+			for line in result.dropFirst(2).dropLast() {
+				let last = try #require(line.fragments.last)
+				#expect(abs(last.x + last.width - (line.x + 220)) < 0.01)
+			}
+		}
+	}
+
 	@Test func punctuationAfterBoldStaysTouching() async throws {
 		let result = try await lines(Self.text(marks: [".", ":", ",", ";"]))
 		#expect(result.count > 3)
