@@ -72,15 +72,20 @@ struct HeadingEntry: Equatable {
 /// Page numbers and running heads for the swift engine, as `@page` margin boxes.
 enum SwiftPageFurniture {
 
-	/// Low-specificity typography defaults, inserted before the author's styles.
-	/// Only areas used by generated furniture receive these defaults; content
-	/// remains in the later stylesheet so its existing ordering is preserved.
+	/// Typography defaults for generated areas, below author declarations.
+	/// Mirrored furniture uses only the outside boxes on each page side.
 	static func defaultsCSS(pageNumbers: Bool, heads: Bool, mirrored: Bool) -> String? {
-		var areas: [String] = []
-		if pageNumbers { areas += mirrored ? ["bottom-left", "bottom-right"] : ["bottom-center"] }
-		if heads { areas += ["top-left", "top-right"] }
-		guard !areas.isEmpty else { return nil }
-		return "@page { " + areas.map { "@\($0) { font-size: 9pt; color: #555; }" }.joined(separator: " ") + " }\n"
+		guard pageNumbers || heads else { return nil }
+		func rule(_ selector: String, _ areas: [String]) -> String {
+			"@page \(selector){ " + areas.map { "@\($0) { font-size: 9pt; color: #555; }" }.joined(separator: " ") + " }\n"
+		}
+		if mirrored {
+			let left = (pageNumbers ? ["bottom-left"] : []) + (heads ? ["top-left"] : [])
+			let right = (pageNumbers ? ["bottom-right"] : []) + (heads ? ["top-right"] : [])
+			return rule(":left ", left) + rule(":right ", right)
+		}
+		let areas = (pageNumbers ? ["bottom-center"] : []) + (heads ? ["top-left", "top-right"] : [])
+		return rule("", areas)
 	}
 
 	/// The stylesheet drawing the footer number and/or the header (book title left,

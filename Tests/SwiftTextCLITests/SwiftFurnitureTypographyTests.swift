@@ -68,6 +68,26 @@ struct SwiftFurnitureTypography {
 		}
 	}
 
+	@Test("Mirrored defaults leave opposite-side author boxes at 12pt black")
+	func oppositeSideBoxes() async throws {
+		let document = try await render(style: "", mirrored: true, numberFromChapter: false, extraCSS: """
+		@page :right {
+			@top-left { content: 'Author header'; font-family: Georgia; }
+			@bottom-left { content: 'Copyright'; font-family: Georgia; }
+		}
+		@page :left {
+			@top-right { content: 'Author header'; font-family: Georgia; }
+			@bottom-right { content: 'Copyright'; font-family: Georgia; }
+		}
+		""")
+		for index in 0..<4 {
+			let page = try #require(document.page(at: index))
+			try expectRun("Author header", top: true, page: page, size: 12, red: false, gray: 0)
+			try expectRun("Copyright", top: false, page: page, size: 12, red: false, gray: 0)
+			try expectRun(String(index + 1), top: false, page: page, size: 9, red: false)
+		}
+	}
+
 	@Test("Defaults leave author-only boxes alone and generated normal content still wins")
 	func contentAndInactiveBox() async throws {
 		let document = try await render(style: "content: 'REPLACEMENT';", mirrored: false, numberFromChapter: false, extraCSS: """

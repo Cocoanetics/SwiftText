@@ -242,8 +242,10 @@ private func matchingRules(_ rules: [PageRule], pageIndex: Int, pageName: String
 /// override can each set only the properties they care about (e.g. `:first`
 /// clearing `content` while the base rule's `font-size` still applies).
 func resolveMarginBoxes(_ rules: [PageRule], pageIndex: Int, totalPages: Int, rootStyle: ComputedStyle, rootFontSize: Double,
-                        pageName: String? = nil, strings: [String: [String]] = [:]) -> [ResolvedMarginBox] {
-	let matching = matchingRules(rules, pageIndex: pageIndex, pageName: pageName)
+                        pageName: String? = nil, strings: [String: [String]] = [:], defaults: [PageRule] = []) -> [ResolvedMarginBox] {
+	// Generated defaults are a lower-priority source, even with side selectors.
+	let matching = matchingRules(defaults, pageIndex: pageIndex, pageName: pageName)
+		+ matchingRules(rules, pageIndex: pageIndex, pageName: pageName)
 	guard !matching.isEmpty else { return [] }
 
 	var result: [ResolvedMarginBox] = []
