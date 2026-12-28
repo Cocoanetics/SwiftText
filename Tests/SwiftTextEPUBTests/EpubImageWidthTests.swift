@@ -21,7 +21,7 @@ struct EpubImageWidthTests {
 	func relativeAndPixelWidths(width: String) throws {
 		let tag = try image("{width=\(width)}")
 		let css = width == "120" ? "120px" : width
-		#expect(tag.contains("width=\"\(width)\"") || tag.contains("width: \(css)"), "\(tag)")
+		#expect(tag.contains("style=\"width: \(css)\"") && !tag.contains("width=\""), "\(tag)")
 	}
 
 	@Test("An unsized image gets no width")
@@ -29,12 +29,10 @@ struct EpubImageWidthTests {
 		#expect(try !image("").contains("width"))
 	}
 
-	@Test("An absolute width is a CSS length, not a width attribute")
-	func absoluteWidth() throws {
-		let tag = try image("{width=3cm}")
-		withKnownIssue("#328: the unit is written into the width attribute") {
-			#expect(tag.contains("width: 3cm") && !tag.contains("width=\""), "\(tag)")
-		}
+	@Test("An absolute width is a CSS length, not a width attribute", arguments: ["36pt", "3pc", "1.5in", "3cm", "30mm", "40q"])
+	func absoluteWidth(width: String) throws {
+		let tag = try image("{width=\(width)}")
+		#expect(tag.contains("style=\"width: \(width)\"") && !tag.contains("width=\""), "\(tag)")
 	}
 
 	@Test("The default stylesheet caps an image's width without replacing it")

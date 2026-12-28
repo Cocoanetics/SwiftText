@@ -7,11 +7,11 @@ struct MarkdownAttributeTests {
 	@Test("Trailing image attributes belong to the image inside a heading")
 	func attributedHeadingImages() {
 		let source = "# ![Logo](logo.png){.logo width=100}"
-		#expect(SwiftMarkdownHTMLRenderer.convert(source) == #"<h1><img src="logo.png" alt="Logo" class="logo" width="100"></h1>"#)
+		#expect(SwiftMarkdownHTMLRenderer.convert(source) == #"<h1><img src="logo.png" alt="Logo" class="logo" style="width: 100px"></h1>"#)
 		#expect(SwiftMarkdownHTMLRenderer.convert(source, options: [.headingIDs, .xhtml]) ==
-			#"<h1 id="logo"><img src="logo.png" alt="Logo" class="logo" width="100" /></h1>"#)
+			#"<h1 id="logo"><img src="logo.png" alt="Logo" class="logo" style="width: 100px" /></h1>"#)
 		let both = SwiftMarkdownHTMLRenderer.convert(source + " {#chapter .unlisted}", options: [.headingIDs])
-		#expect(both == #"<h1 id="chapter" class="unlisted"><img src="logo.png" alt="Logo" class="logo" width="100"></h1>"#)
+		#expect(both == #"<h1 id="chapter" class="unlisted"><img src="logo.png" alt="Logo" class="logo" style="width: 100px"></h1>"#)
 	}
 
 	@Test("Heading attributes retain formatting and produce clean, stable anchors")
@@ -30,8 +30,8 @@ struct MarkdownAttributeTests {
 	func images() {
 		let source = #"![*A mark*](mark.svg){#mark .centre width=35% height="42"} after ![B](b.png){width=10} tail"#
 		let html = SwiftMarkdownHTMLRenderer.convert(source)
-		#expect(html.contains(#"<img src="mark.svg" alt="A mark" id="mark" class="centre" width="35%" height="42"> after"#))
-		#expect(html.contains(#"<img src="b.png" alt="B" width="10"> tail"#))
+		#expect(html.contains(#"<img src="mark.svg" alt="A mark" id="mark" class="centre" style="width: 35%" height="42"> after"#))
+		#expect(html.contains(#"<img src="b.png" alt="B" style="width: 10px"> tail"#))
 		let xhtml = SwiftMarkdownHTMLRenderer.convert(source, options: [.xhtml])
 		#expect(xhtml.contains(#"height="42" /> after"#))
 		#expect(!html.contains("{width"))

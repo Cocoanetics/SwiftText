@@ -311,7 +311,7 @@ private struct HTMLRenderer: MarkupVisitor {
 		// (e.g. `![*diagram*](img.png)` or `![link [label]](...)`) is
 		// preserved rather than silently dropped.
 		let alt = swiftMarkdownPlainText(of: image)
-		output += "<img src=\"\(escapeAttribute(src))\" alt=\"\(escapeAttribute(alt))\"\(attributes?.html ?? "")\(voidClose)"
+		output += "<img src=\"\(escapeAttribute(src))\" alt=\"\(escapeAttribute(alt))\"\(attributes?.imageHTML ?? "")\(voidClose)"
 	}
 
 	mutating func visitCodeBlock(_ codeBlock: CodeBlock) {
