@@ -4,6 +4,8 @@
 # MissionControl's release recipe runs it after tagging, with MC_RELEASE_VERSION,
 # MC_RELEASE_TAG and MC_RELEASE_NOTES_FILE set. Needs a signed-in `clawhub`
 # (`clawhub login`). Safe to re-run: a version already on ClawHub is skipped.
+# Keep the CLI current: requires >= 0.28.3 (MIT-0 terms acceptance and publish
+# --dry-run support). Upgrade with `npm install -g clawhub@latest`.
 #
 #   DRY_RUN=1 Scripts/release-clawhub.sh 2.10.0   # clawhub --dry-run, publishes nothing
 
@@ -17,6 +19,27 @@ if [[ -z "$VERSION" ]]; then
 fi
 TAG="${MC_RELEASE_TAG:-$VERSION}"
 SKILL_DIR="$(cd "$(dirname "$0")/.." && pwd)/Skills/swifttext"
+
+# Check before inspect as well as publish, including dry runs. --version is an
+# inspect/publish option; the CLI itself reports its version via --cli-version.
+CLI_REQUIREMENT="ClawHub CLI >= 0.28.3 is required for MIT-0 terms acceptance and publish --dry-run. Install/update with: npm install -g clawhub@latest"
+if ! command -v clawhub >/dev/null 2>&1; then
+    echo "clawhub not found. $CLI_REQUIREMENT" >&2
+    exit 1
+fi
+if ! CLI_VERSION="$(clawhub --cli-version)"; then
+    echo "Could not read clawhub --cli-version. $CLI_REQUIREMENT" >&2
+    exit 1
+fi
+if [[ ! "$CLI_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo "Unrecognized clawhub --cli-version output: '$CLI_VERSION'. $CLI_REQUIREMENT" >&2
+    exit 1
+fi
+# Compare numeric components, rather than strings (0.100.0 is newer than 0.28.3).
+if ! awk -F. '{ exit !(($1+0 > 0) || ($2+0 > 28) || ($2+0 == 28 && $3+0 >= 3)) }' <<< "$CLI_VERSION"; then
+    echo "ClawHub CLI $CLI_VERSION is too old. $CLI_REQUIREMENT" >&2
+    exit 1
+fi
 
 # A version still in ClawHub's security review isn't visible yet; a re-run
 # during review then fails on the duplicate instead of publishing twice.

@@ -497,4 +497,6 @@ swifttext overlay --dpi 300 ~/Documents/report.pdf
 
 ## License
 
-MIT License
+The code is licensed under the [MIT License](LICENSE). The files in
+[Skills/swifttext](Skills/swifttext) are licensed separately under
+[MIT-0 (MIT No Attribution)](Skills/swifttext/LICENSE).
