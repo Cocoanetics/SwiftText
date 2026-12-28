@@ -79,7 +79,10 @@ with `swifttext pages report.pages -m` gives the Markdown again.
 - `# Title {.title}` and `::: subtitle`, `::: series`, `::: author` and
   `::: copyright` divs use editable title-page paragraph styles.
 - With `--css`, classes set a block's `text-align`, `margin-top` and
-  `padding-top` (`::: centre`), and the `color` of the title-page styles.
+  `padding-top` (`::: centre`), and the `color` and `font-weight` of the editable
+  title-page styles. Weight accepts only `normal`/`bold` keywords, not numeric
+  `400`/`700`. To clear a title heading's bold weight, target the heading itself:
+  `.titlepage .title { font-weight: normal; }`.
 
 ### PDF engines
 

@@ -76,18 +76,22 @@ struct PagesTitlePageStyles {
 
 	/// The colour (`RRGGBB`) the caller gave each role.
 	private let colors: [PagesTitlePageRole: String]
+	private let weights: [PagesTitlePageRole: MarkdownBlockStyles.FontWeight]
 
-	/// `nil` when no paragraph is in a title-page style. A style has one colour: the one
-	/// its first paragraph resolves to.
+	/// `nil` when no paragraph is in a title-page style. A style has one colour and weight:
+	/// those its first paragraph resolves to.
 	init?(paragraphs: [BodyParagraph]) {
 		var colors = [PagesTitlePageRole: String]()
+		var weights = [PagesTitlePageRole: MarkdownBlockStyles.FontWeight]()
 		var seen = Set<PagesTitlePageRole>()
 		for paragraph in paragraphs {
 			guard let role = paragraph.titlePageStyle, seen.insert(role).inserted else { continue }
 			colors[role] = paragraph.textColor
+			weights[role] = paragraph.fontWeight
 		}
 		guard !seen.isEmpty else { return nil }
 		self.colors = colors
+		self.weights = weights
 	}
 
 	/// Configures Title and adds the other styles, as copies of Body, to
@@ -168,6 +172,9 @@ struct PagesTitlePageStyles {
 		if let color = colors[role] ?? look.color {
 			let rgb = MarkdownAlertPalette.components(color)
 			style = PagesBodySerializer.settingTextColor(in: style, red: rgb.r, green: rgb.g, blue: rgb.b)
+		}
+		if let weight = weights[role] {
+			style = PagesBodySerializer.settingBold(in: style, bold: weight == .bold)
 		}
 		return style
 	}

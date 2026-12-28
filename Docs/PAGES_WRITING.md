@@ -255,8 +255,13 @@ prove the app's layout. Check a generated file in Pages before release.
 
 **Title-page styles.** Paragraphs in `::: title`, `subtitle`, `series`, `author` and
 `copyright` divs, and a `# … {.title}` heading, are set in the paragraph styles Title,
-Subtitle, Series, Author and Copyright. A `color` that the stylesheet gives them (also
-through `.titlepage .subtitle`), or `MarkdownBlockStyles(classes:)`, colours the style.
+Subtitle, Series, Author and Copyright. The stylesheet's `color` and `font-weight`
+(`normal`/`bold` keywords only; numeric weights such as `400`/`700` are ignored) set the
+editable named style, also through selectors such as `.titlepage .subtitle` or the
+programmatic `MarkdownBlockStyles(classes:)` API. Each role uses its first paragraph's
+resolved colour and weight; unspecified values preserve the defaults. Paragraphs inherit
+weight from enclosing divs. Headings keep their default weight unless a rule targets the
+heading itself, for example `.titlepage .title { font-weight: normal; }`.
 On a heading `.copyright` still marks a chapter and keeps the heading's style.
 
 Title is the template's own; the other four are added to a document that uses any of the

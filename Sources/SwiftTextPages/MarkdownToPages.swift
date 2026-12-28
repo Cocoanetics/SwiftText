@@ -40,8 +40,9 @@ public enum MarkdownToPages {
 	///   blocks in fenced divs (`::: centre`) and headings, e.g. read from that stylesheet
 	///   (``MarkdownBlockStyles/init(css:)``). `# Title {.title}` and the paragraphs in
 	///   `::: title`, `subtitle`, `series`, `author` and `copyright` divs are set in the
-	///   title-page styles (``PagesTitlePageRole``) with or without it; a `color` it gives
-	///   them is their style's.
+	///   title-page styles (``PagesTitlePageRole``) with or without it; their `color` and
+	///   `font-weight` (`normal`/`bold` keywords only, not numeric weights) are set on the
+	///   named style. Paragraphs inherit weight; headings require a rule targeting the heading.
 	public static func convert(_ markdown: String, to url: URL, packaging: Packaging = .singleFile, baseURL: URL? = nil,
 	                           pageBreakBeforeHeadingLevel: Int? = nil, alertColors: MarkdownAlertColors = .builtIn,
 	                           textAlignment: MarkdownTextAlignment = .none, blockStyles: MarkdownBlockStyles = .none) throws {

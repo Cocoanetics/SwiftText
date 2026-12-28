@@ -132,7 +132,8 @@ struct Render: AsyncParsableCommand {
 	// MARK: EPUB / shared options
 
 	@Option(name: .long, help: ArgumentHelp("Custom CSS file for HTML, PDF, and EPUB (appended after the built-in styles, so its rules win). "
-		+ "DOCX and Pages take its alert-box colours; Pages also takes text alignment and, for classes, the space above and title-page colours."))
+		+ "DOCX and Pages take its alert-box colours; Pages also takes text alignment and, for classes, the space above and title-page colours "
+		+ "and font-weight (normal/bold keywords only; numeric weights are ignored)."))
 	var css: String?
 
 	@Option(name: .long, help: "For EPUB output, a cover image file (JPEG/PNG). Apple Books wants at least 1400px wide.")
