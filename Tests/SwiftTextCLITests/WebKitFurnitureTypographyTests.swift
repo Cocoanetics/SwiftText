@@ -98,6 +98,33 @@ struct WebKitFurnitureTypography {
 		}
 	}
 
+	@Test("print grouping rules style furniture in source order", .timeLimit(.minutes(1)), arguments: ["print", "all"])
+	func groupedRules(medium: String) async throws {
+		let document = try await render(css: """
+		@page { margin: 25mm; @top-left { font-size: 10pt; } }
+		@media \(medium) {
+			@page { @top-left { font-family: Georgia; font-size: 12pt; color: red; } }
+			@supports (display: block) {
+				@page { @bottom-center { font-family: Georgia; font-size: 11pt; } }
+				@page :first { @bottom-center { font-size: 13pt; } }
+			}
+		}
+		@media screen { @page { @top-left { font-size: 30pt; } @bottom-center { font-size: 30pt; } } }
+		@supports (swifttext-unknown-property: unsupported) { @page { @top-left { font-size: 30pt; } } }
+		@media print { @media screen { @page { @bottom-center { font-size: 30pt; } } } }
+		""")
+		for index in 0..<document.pageCount {
+			let title = try run("Ein Buch", top: true, page: index, of: document)
+			#expect(title.font == "Georgia")
+			#expect(abs(title.size - 12) < 0.1)
+			let color = try #require(title.color)
+			#expect(color.redComponent > 0.9 && color.greenComponent < 0.2 && color.blueComponent < 0.2)
+			let number = try run(String(index + 1), top: false, page: index, of: document)
+			#expect(number.font == "Georgia")
+			#expect(abs(number.size - (index == 0 ? 13 : 11)) < 0.1)
+		}
+	}
+
 	@Test("mirrored numbers use the outside corner's box", .timeLimit(.minutes(1)))
 	func mirroredBoxes() async throws {
 		let document = try await render(css: """

@@ -87,11 +87,18 @@ struct ResolvedMarginBox {
 /// Collect every `@page` rule's margin-box declarations across `sheets`.
 /// Rules with no margin boxes (only `size`/`margin`) are skipped — those are
 /// handled separately for page geometry.
-func parsePageRules(_ sheets: [String]) -> [PageRule] {
+func parsePageRules(_ sheets: [String], matchesGroup: ((String, String) -> Bool)? = nil) -> [PageRule] {
 	var rules: [PageRule] = []
-	for sheet in sheets {
-		for node in parseStylesheet(sheet, skipComments: true, skipWhitespace: true) {
-			guard case .atRule(let atRule) = node, atRule.lowerAtKeyword == "page", let content = atRule.content else { continue }
+	func visit(_ nodes: [CSSNode]) {
+		for node in nodes {
+			guard case .atRule(let atRule) = node, let content = atRule.content else { continue }
+			if ["media", "supports"].contains(atRule.lowerAtKeyword) {
+				if matchesGroup?(atRule.lowerAtKeyword, marginBoxConditionText(atRule.prelude)) == true {
+					visit(parseBlocksContents(content, skipComments: true, skipWhitespace: true))
+				}
+				continue
+			}
+			guard atRule.lowerAtKeyword == "page" else { continue }
 			var marginBoxes: [MarginBoxArea: [Declaration]] = [:]
 			for child in parseBlocksContents(content, skipComments: true, skipWhitespace: true) {
 				guard case .atRule(let nested) = child,
@@ -103,7 +110,38 @@ func parsePageRules(_ sheets: [String]) -> [PageRule] {
 			rules.append(PageRule(selector: parsePageSelector(atRule.prelude), marginBoxes: marginBoxes))
 		}
 	}
+	for sheet in sheets { visit(parseStylesheet(sheet, skipComments: true, skipWhitespace: true)) }
 	return rules
+}
+
+/// Serialize grouping conditions for evaluation by the browser. Escaping each
+/// scalar in unsafe names and strings preserves token boundaries and quoted values.
+private func marginBoxConditionText(_ values: [ComponentValue]) -> String {
+	func escaped(_ value: String) -> String {
+		value.unicodeScalars.map { "\\" + String($0.value, radix: 16) + " " }.joined()
+	}
+	return values.map { value in
+		switch value.token {
+		case .whitespace: return " "
+		case .comment: return "/**/"
+		case .literal(let text): return text
+		case .ident(let text):
+			return text.unicodeScalars.allSatisfy { (97...122).contains($0.value) || (65...90).contains($0.value) || $0 == "-" } ? text : escaped(text)
+		case .atKeyword(let text): return "@" + escaped(text)
+		case .hash(let text, _): return "#" + escaped(text)
+		case .string(let text): return "\"" + escaped(text) + "\""
+		case .url(let text): return "url(\"" + escaped(text) + "\")"
+		case .number(_, _, let text): return text
+		case .percentage(_, _, let text): return text + "%"
+		case .dimension(_, _, let text, let unit): return text + escaped(unit)
+		case .parentheses(let content): return "(" + marginBoxConditionText(content) + ")"
+		case .squareBrackets(let content): return "[" + marginBoxConditionText(content) + "]"
+		case .curlyBrackets(let content): return "{" + marginBoxConditionText(content) + "}"
+		case .function(let name, let arguments): return escaped(name) + "(" + marginBoxConditionText(arguments) + ")"
+		case .unicodeRange(let start, let end): return "U+" + String(start, radix: 16) + "-" + String(end, radix: 16)
+		case .error: return "\u{FFFD}"
+		}
+	}.joined()
 }
 
 func parsePageSelector(_ prelude: [ComponentValue]) -> PageSelector {
@@ -249,8 +287,21 @@ package struct MarginBoxTypography {
 	private let rules: [PageRule]
 	private let rootFontSize: Double
 
-	package init(css: String? = nil, rootFontSize: Double = ComputedStyle.initial.fontSize) {
-		rules = css.map { parsePageRules([$0]) } ?? []
+	/// The grouping conditions in source order, including nested groups.
+	/// The caller evaluates these with WebKit's print media and CSS.supports.
+	package static func groupingConditions(css: String) -> [[String]] {
+		var conditions: [[String]] = []
+		_ = parsePageRules([css]) { kind, text in
+			conditions.append([kind, text])
+			return true
+		}
+		return conditions
+	}
+
+	package init(css: String? = nil, rootFontSize: Double = ComputedStyle.initial.fontSize, matchingGroups: [[String]] = []) {
+		rules = css.map { sheet in
+			parsePageRules([sheet]) { kind, text in matchingGroups.contains([kind, text]) }
+		} ?? []
 		self.rootFontSize = rootFontSize
 	}
 

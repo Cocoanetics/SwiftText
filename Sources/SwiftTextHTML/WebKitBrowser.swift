@@ -266,6 +266,28 @@ package class WebKitBrowser: NSObject, WKNavigationDelegate {
 		#endif
 	}
 
+	/// Evaluate raw stylesheet grouping conditions using the same print media
+	/// emulation used for page margins, without losing unsupported margin-box
+	/// rules through CSSOM serialization.
+	@MainActor
+	package func matchingPrintStyleGroups(_ conditions: [[String]]) async throws -> [[String]] {
+		guard !conditions.isEmpty else { return [] }
+		let webView = try await loadedWebView()
+		let json = String(decoding: try JSONEncoder().encode(conditions), as: UTF8.self)
+		let script = """
+		(function() {
+			\(PrintTableFitting.script)
+			const conditions = \(json);
+			return conditions.map(([kind, text]) => kind === 'media'
+				? matchMedia(printMediaText(text)).matches : CSS.supports(text));
+		})();
+		"""
+		guard let matches = try await webView.evaluateJavaScript(script) as? [Bool], matches.count == conditions.count else {
+			throw WebKitBrowserError.printFailed
+		}
+		return zip(conditions, matches).compactMap { $0.1 ? $0.0 : nil }
+	}
+
 	/// Measures the authored furniture bands without changing page margins and
 	/// collects chapter headings while the original DOM is still intact.
 	@MainActor
