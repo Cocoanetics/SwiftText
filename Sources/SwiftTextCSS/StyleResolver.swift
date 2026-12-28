@@ -275,6 +275,8 @@ private func expand(_ declaration: Declaration) -> [(name: String, value: [Compo
 	let name = declaration.lowerName
 	let value = declaration.value
 	switch name {
+	case "list-style":
+		return expandListStyle(value)
 	case "margin", "padding":
 		return expandBox(prefix: name, value: value)
 	case "padding-inline", "margin-inline":
@@ -334,6 +336,52 @@ private func expand(_ declaration: Declaration) -> [(name: String, value: [Compo
 	default:
 		return [(name, value)]
 	}
+}
+
+/// Expand all list longhands before cascading, including resets for omitted
+/// components. Position and image are retained even though layout only uses type.
+func expandListStyle(_ value: [ComponentValue]) -> [(name: String, value: [ComponentValue])] {
+	let names = ["list-style-type", "list-style-position", "list-style-image"]
+	if globalKeyword(value) != nil { return names.map { ($0, value) } }
+	let tokens = significant(value)
+	guard !tokens.isEmpty else { return [] }
+	var type: ComponentValue?
+	var position: ComponentValue?
+	var image: ComponentValue?
+	var noneCount = 0
+	for token in tokens {
+		switch token.token {
+		case .ident(let ident):
+			let name = ident.asciiLowercased
+			if name == "none" {
+				noneCount += 1
+			} else if name == "inside" || name == "outside" {
+				guard position == nil else { return [] }
+				position = token
+			} else {
+				guard type == nil, parseListStyleType(name) != nil else { return [] }
+				type = token
+			}
+		case .url:
+			guard image == nil else { return [] }
+			image = token
+		case .function(let name, _) where backgroundImageFunctions.contains(name.asciiLowercased):
+			guard image == nil else { return [] }
+			image = token
+		default: return []
+		}
+	}
+	// A lone `none` sets both type and image; alongside either component it
+	// supplies only the other one. Two `none`s explicitly supply both.
+	if noneCount > 0 {
+		guard noneCount <= 2, type == nil || image == nil,
+		      noneCount == 1 || (type == nil && image == nil) else { return [] }
+		if type == nil { type = keyword("none") }
+		if image == nil { image = keyword("none") }
+	}
+	return [(names[0], [type ?? keyword("disc")]),
+	        (names[1], [position ?? keyword("outside")]),
+	        (names[2], [image ?? keyword("none")])]
 }
 
 /// Expand a 1–4 value box shorthand (margin/padding/border-*) into edges.
@@ -538,13 +586,6 @@ private func applyLonghand(_ name: String, _ value: [ComponentValue], to style: 
 		   let type = parseListStyleType(ident.asciiLowercased) {
 			style.listStyleType = type
 		}
-	case "list-style":
-		// Shorthand: take whichever value names a list-style-type.
-		for token in significant(value) {
-			if case .ident(let ident) = token.token, let type = parseListStyleType(ident.asciiLowercased) {
-				style.listStyleType = type
-			}
-		}
 	case "text-indent":
 		if let length = parseLength(value, fontSize: fontSize, rootFontSize: rootFontSize), case .px(let pixels) = length {
 			style.textIndent = pixels
@@ -621,7 +662,7 @@ private let inheritedProperties: Set<String> = [
 	"line-height", "text-align", "white-space", "overflow-wrap", "word-break", "hyphens",
 	"text-decoration", "text-decoration-line",
 	"letter-spacing", "word-spacing",
-	"list-style-type", "list-style",
+	"list-style-type", "list-style-position", "list-style-image",
 	"text-indent", "direction", "border-collapse", "border-spacing"
 ]
 
@@ -703,7 +744,7 @@ private func copyLonghand(_ name: String, from source: ComputedStyle, into style
 		style.lineThrough = source.lineThrough
 	case "letter-spacing": style.letterSpacing = source.letterSpacing
 	case "word-spacing": style.wordSpacing = source.wordSpacing
-	case "list-style-type", "list-style": style.listStyleType = source.listStyleType
+	case "list-style-type": style.listStyleType = source.listStyleType
 	case "text-indent": style.textIndent = source.textIndent
 	case "vertical-align": style.verticalAlign = source.verticalAlign
 	case "border-collapse": style.borderCollapse = source.borderCollapse

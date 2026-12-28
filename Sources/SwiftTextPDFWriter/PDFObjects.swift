@@ -166,3 +166,23 @@ public final class PDFString: PDFObject {
 		return result
 	}
 }
+
+/// A logical element registered by `PDF.addStructureElement(_:parent:)`.
+/// Its dictionary can carry optional structure attributes such as `/Alt`
+/// (a `PDFString`) or `/Lang`. The document manages `/Type`, `/S`, `/P`, and
+/// `/K`; callers must preserve those entries and its indirect object number.
+public final class PDFStructureElement {
+	public let dictionary: PDFDictionary
+	internal weak var document: PDF?
+	internal let kids: PDFArray
+
+	internal init(document: PDF, tag: String, parent: PDFDictionary) {
+		self.document = document
+		let kids = PDFArray()
+		self.kids = kids
+		dictionary = PDFDictionary([
+			("Type", "/StructElem"), ("S", PDFName(tag)),
+			("P", parent.reference), ("K", kids)
+		])
+	}
+}

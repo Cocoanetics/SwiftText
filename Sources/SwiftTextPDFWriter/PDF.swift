@@ -24,6 +24,13 @@ public final class PDF {
 	/// The document catalog.
 	public let catalog: PDFDictionary
 
+	private var structureRoot: PDFDictionary?
+	private let structureKids = PDFArray()
+	private let parentTree = PDFDictionary()
+	private let parentTreeNumbers = PDFArray()
+	private var registeredPages: [PDFDictionary] = []
+	private var structuredPages: [(page: PDFDictionary, parents: PDFArray)] = []
+
 	private var currentPosition = 0
 	/// Byte offset of the cross-reference table after ``write(version:identifier:)``.
 	public private(set) var xrefPosition = 0
@@ -61,12 +68,66 @@ public final class PDF {
 			pages["Count"] = count + 1
 		}
 		addObject(page)
+		registeredPages.append(page)
 		if let kids = pages["Kids"] as? PDFArray, let number = page.number {
 			// pydyf stores kids as a flat [number, 0, R, …] list.
 			kids.elements.append(number)
 			kids.elements.append(0)
 			kids.elements.append("R")
 		}
+	}
+
+	/// Register a logical structure element in reading order, under `parent`
+	/// or the structure-tree root. The parent must belong to this document.
+	/// This creates a partial structure; it does not declare `/Marked true`.
+	public func addStructureElement(_ tag: String, parent: PDFStructureElement? = nil) -> PDFStructureElement {
+		precondition(parent == nil || parent?.document === self, "Structure parent belongs to another document")
+		let root: PDFDictionary
+		if let structureRoot {
+			root = structureRoot
+		} else {
+			root = PDFDictionary([("Type", "/StructTreeRoot"), ("K", structureKids)])
+			addObject(root)
+			addObject(parentTree)
+			parentTree["Nums"] = parentTreeNumbers
+			root["ParentTree"] = parentTree.reference
+			root["ParentTreeNextKey"] = 0
+			catalog["StructTreeRoot"] = root.reference
+			structureRoot = root
+		}
+		let element = PDFStructureElement(document: self, tag: tag, parent: parent?.dictionary ?? root)
+		addObject(element.dictionary)
+		(parent?.kids ?? structureKids).elements.append(element.dictionary.reference)
+		return element
+	}
+
+	/// Attach a new marked-content sequence on an already added page to an
+	/// element owned by this document. Returns the page-local MCID to pass to
+	/// `PDFStream.beginMarkedContent(_:mcid:)`. All streams on a page share
+	/// this allocation sequence. A structure element may collect many sequences
+	/// on different pages; each child is an explicit page-qualified `/MCR`.
+	@discardableResult
+	public func addMarkedContent(to element: PDFStructureElement, on page: PDFDictionary) -> Int {
+		precondition(element.document === self, "Structure element belongs to another document")
+		precondition(registeredPages.contains { $0 === page }, "Add the page to this document first")
+		let parents: PDFArray
+		if let entry = structuredPages.first(where: { $0.page === page }) {
+			parents = entry.parents
+		} else {
+			let key = structuredPages.count
+			parents = PDFArray()
+			page["StructParents"] = key
+			structuredPages.append((page, parents))
+			parentTreeNumbers.elements.append(key)
+			parentTreeNumbers.elements.append(parents)
+			structureRoot?["ParentTreeNextKey"] = key + 1
+		}
+		let mcid = parents.elements.count
+		parents.elements.append(element.dictionary.reference)
+		element.kids.elements.append(PDFDictionary([
+			("Type", "/MCR"), ("Pg", page.reference), ("MCID", mcid)
+		]))
+		return mcid
 	}
 
 	/// The list of page references, one per page.

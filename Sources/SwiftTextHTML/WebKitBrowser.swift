@@ -17,6 +17,8 @@ import PDFKit
 package struct PDFPageFurniturePreparation: Decodable {
 	package let headings: [PDFChapterHeading]
 	package let margins: [PDFPageMargins]
+	/// The document root font size in CSS pixels under print styles.
+	package var rootFontSize: Double = 16
 	/// Where the generated title section starts and where the content after it
 	/// begins; the pages in between are the title section's physical pages.
 	package var titleStart: PDFChapterHeading?
@@ -103,6 +105,8 @@ package class WebKitBrowser: NSObject, WKNavigationDelegate {
 	package var pageSideMargins: PageSizeRule.PageSideMargins?
 	/// The physical pages' margins, including named runs and inserted blank pages.
 	package var printedPageMargins: [PDFPageMargins] = []
+	/// The physical pages' `@page` names, `nil` for the default page; empty when no named run was printed.
+	package var printedPageNames: [String?] = []
 
 	// MARK: - Package Interface
 
@@ -262,6 +266,28 @@ package class WebKitBrowser: NSObject, WKNavigationDelegate {
 		#endif
 	}
 
+	/// Evaluate raw stylesheet grouping conditions using the same print media
+	/// emulation used for page margins, without losing unsupported margin-box
+	/// rules through CSSOM serialization.
+	@MainActor
+	package func matchingPrintStyleGroups(_ conditions: [[String]]) async throws -> [[String]] {
+		guard !conditions.isEmpty else { return [] }
+		let webView = try await loadedWebView()
+		let json = String(decoding: try JSONEncoder().encode(conditions), as: UTF8.self)
+		let script = """
+		(function() {
+			\(PrintTableFitting.script)
+			const conditions = \(json);
+			return conditions.map(([kind, text]) => kind === 'media'
+				? matchMedia(printMediaText(text)).matches : CSS.supports(text));
+		})();
+		"""
+		guard let matches = try await webView.evaluateJavaScript(script) as? [Bool], matches.count == conditions.count else {
+			throw WebKitBrowserError.printFailed
+		}
+		return zip(conditions, matches).compactMap { $0.1 ? $0.0 : nil }
+	}
+
 	/// Measures the authored furniture bands without changing page margins and
 	/// collects chapter headings while the original DOM is still intact.
 	@MainActor
@@ -292,8 +318,11 @@ package class WebKitBrowser: NSObject, WKNavigationDelegate {
 			const paperWidth = \(paperSize.width), paperHeight = \(paperSize.height);
 			\(Self.pageMarginsScript)
 			\(PrintTableFitting.script)
-			let margins;
-			withPrintStyles(() => { margins = [pageMargins(0), pageMargins(1), pageMargins(2)]; });
+			let margins, rootFontSize;
+			withPrintStyles(() => {
+				margins = [pageMargins(0), pageMargins(1), pageMargins(2)];
+				rootFontSize = parseFloat(getComputedStyle(document.documentElement).fontSize);
+			});
 			// WebKit uses the first printed page's vertical margins for the run.
 			const maximum = ['top', 'right', 'bottom', 'left'].map(side => Math.max(...margins.map(margin => margin[side])));
 			maximum[0] = margins[0].top; maximum[2] = margins[0].bottom;
@@ -302,7 +331,7 @@ package class WebKitBrowser: NSObject, WKNavigationDelegate {
 			if (layoutSides) { maximum[1] = layoutSides[0]; maximum[3] = layoutSides[1]; }
 			window.__swiftTextPrintableSize = [(\(paperSize.width) - maximum[1] - maximum[3]) / 0.75,
 				(\(paperSize.height) - maximum[0] - maximum[2]) / 0.75];
-			return JSON.stringify({ headings: headings, margins: margins, titleStart: titleStart, titleEnd: titleEnd });
+			return JSON.stringify({ headings: headings, margins: margins, rootFontSize: rootFontSize, titleStart: titleStart, titleEnd: titleEnd });
 		})();
 		"""
 		guard let json = try await webView.evaluateJavaScript(script) as? String, let data = json.data(using: .utf8) else {
