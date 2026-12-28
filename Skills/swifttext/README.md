@@ -11,3 +11,5 @@ Markdown into PDF, DOCX, Pages, EPUB or HTML.
 Install the CLI with `brew install cocoanetics/tap/swifttext`, and the skill with
 `clawhub install swifttext`. The skill ships with every SwiftText release and
 carries SwiftText's version.
+
+The files in this folder are licensed under [MIT-0 (MIT No Attribution)](LICENSE).
