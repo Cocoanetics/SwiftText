@@ -309,6 +309,17 @@ struct PagesTitlePageTests {
 		#expect(written.file.document.paragraphs.first?.bold == false)
 	}
 
+	@Test("Headings keep their own default weight while title-page paragraphs inherit", arguments: [".titlepage", "div"])
+	func headingFontWeight(selector: String) throws {
+		let heading = try write("::: titlepage\n# The Book {.title}\n:::", css: "\(selector) { font-weight: normal }")
+		let baseline = try write("# The Book {.title}")
+		#expect(try heading.style(PagesStyleID.title).charProperties?.bold == baseline.style(PagesStyleID.title).charProperties?.bold)
+		#expect(heading.file.document.paragraphs.first?.bold == true)
+		let paragraph = try write("::: titlepage\n::: title\nThe Book\n:::\n:::", css: "\(selector) { font-weight: normal }")
+		#expect(try paragraph.style(PagesStyleID.title).charProperties?.bold == false)
+		#expect(paragraph.file.document.paragraphs.first?.bold == false)
+	}
+
 	@Test("Weights inherit from the nearest element and style each role's first paragraph")
 	func inheritedFontWeights() throws {
 		let source = """

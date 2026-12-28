@@ -47,7 +47,10 @@ struct PagesBlockLayout {
 		}
 		if paragraph.titlePageStyle != nil {
 			paragraph.textColor = resolved.last { $0.color != nil }?.color?.value
-			paragraph.fontWeight = resolved.last { $0.fontWeight != nil }?.fontWeight?.value
+			// Headings have their own default weight, which takes precedence over
+			// inherited declarations. Paragraphs inherit from the nearest div.
+			let isHeading = ["h1", "h2", "h3", "h4", "h5", "h6"].contains(block.tag)
+			paragraph.fontWeight = (isHeading ? resolved.last?.fontWeight : resolved.last { $0.fontWeight != nil }?.fontWeight)?.value
 		}
 
 		// Space above: margins collapse with each other, padding separates them.
