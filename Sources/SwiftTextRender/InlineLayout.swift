@@ -509,7 +509,8 @@ extension LayoutEngine {
 				}
 			case .forcedBreak(let style):
 				if !fragments.isEmpty {
-					finishLine(isLast: false)
+					// A forced break ends justification just like the paragraph's last line.
+					finishLine(isLast: true)
 				} else {
 					// A break with nothing on the line still consumes a line's height.
 					let height = style.resolvedLineHeight()
