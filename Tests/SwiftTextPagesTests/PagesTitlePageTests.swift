@@ -293,6 +293,22 @@ struct PagesTitlePageTests {
 		#expect(written.file.markdown().contains("| 1 | 2 |"))
 	}
 
+	@Test("CSS normal clears the template Title weight on the named style")
+	func cssFontWeight() throws {
+		let source = """
+			::: titlepage
+			# The Book {.title}
+
+			::: author
+			A. Writer
+			:::
+			:::
+			"""
+		let written = try write(source, css: ".titlepage .title { font-weight: normal; }")
+		#expect(try written.style(PagesStyleID.title).charProperties?.bold == false)
+		#expect(written.file.document.paragraphs.first?.bold == false)
+	}
+
 	@Test("The caller sets a style's colour, with a stylesheet or without")
 	func colours() throws {
 		func red(_ written: Written, _ role: PagesTitlePageRole) throws -> Float? {
