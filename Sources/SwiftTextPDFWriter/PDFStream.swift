@@ -213,6 +213,23 @@ public final class PDFStream: PDFObject {
 	public func paintShading(_ name: String) { emit("/\(name) sh") }
 	/// Begin a marked-content sequence (`BMC`).
 	public func beginMarkedContent(_ tag: String) { emit("/\(tag) BMC") }
+	/// Begin a sequence with an inline property dictionary (`BDC`), for
+	/// example artifact `/Type`, `/Subtype`, `/BBox`, or `/Attached` properties.
+	public func beginMarkedContent(_ tag: String, properties: PDFDictionary) {
+		var command = PDFName(tag).pdfData
+		command.append(0x20)
+		command.append(properties.data)
+		command.append(contentsOf: " BDC".utf8)
+		stream.append(command)
+	}
+
+	/// Begin a structure-linked sequence using a page-local MCID allocated
+	/// by `PDF.addMarkedContent(to:on:)`.
+	public func beginMarkedContent(_ tag: String, mcid: Int) {
+		precondition(mcid >= 0, "An MCID must be non-negative")
+		beginMarkedContent(tag, properties: PDFDictionary([("MCID", mcid)]))
+	}
+
 	/// End a marked-content sequence (`EMC`).
 	public func endMarkedContent() { emit("EMC") }
 }
