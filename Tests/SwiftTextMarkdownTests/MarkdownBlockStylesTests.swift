@@ -35,6 +35,28 @@ struct MarkdownBlockStylesTests {
 		#expect(MarkdownBlockStyles(css: ".a { text-align: right !important } .a.b { text-align: center }").resolve(path).textAlign?.value == .right)
 	}
 
+	@Test("Normal and bold weights use the declaration cascade")
+	func fontWeight() {
+		let path = [Element(tag: "div", classes: ["titlepage"]), Element(tag: "h1", classes: ["title"])]
+		func weight(_ css: String) -> MarkdownBlockStyles.FontWeight? {
+			MarkdownBlockStyles(css: css).resolve(path).fontWeight?.value
+		}
+		#expect(weight(".title { font-weight: NORMAL }") == .normal)
+		#expect(weight(".titlepage .title { font-weight: bold } .title { font-weight: normal }") == .bold)
+		#expect(weight(".title { font-weight: bold; font-weight: normal }") == .normal)
+		#expect(weight(".title { font-weight: normal !important } .titlepage .title { font-weight: bold }") == .normal)
+		#expect(weight(".title { font-weight: bold; font-weight: 400 }") == .bold)
+		#expect(weight(".titlepage { font-weight: bold }") == nil)
+		#expect(MarkdownBlockStyles(classes: ["title": .init(fontWeight: .normal)]).resolve(path).fontWeight?.value == .normal)
+		#expect(MarkdownBlockStyles(css: "h1 { font-weight: bold }").resolve(path).fontWeight?.namesClass == false)
+		#expect(MarkdownBlockStyles.none.resolve(path).fontWeight == nil)
+	}
+
+	@Test("Unsupported font weights leave defaults", arguments: ["400", "700", "bolder", "lighter", "inherit", "var(--weight)", "normal bold"])
+	func unsupportedFontWeight(value: String) {
+		#expect(MarkdownBlockStyles(css: ".title { font-weight: \(value) }").isEmpty)
+	}
+
 	@Test("Shorthands set the top edge")
 	func shorthands() {
 		let resolved = MarkdownBlockStyles(css: ".t { margin: 1em auto; padding: 10% 0 }").resolve([Element(tag: "div", classes: ["t"])])

@@ -309,6 +309,50 @@ struct PagesTitlePageTests {
 		#expect(written.file.document.paragraphs.first?.bold == false)
 	}
 
+	@Test("Weights inherit from the nearest element and style each role's first paragraph")
+	func inheritedFontWeights() throws {
+		let source = """
+			::: titlepage
+			# The **Book** {.title}
+
+			::: author
+			A. Writer
+			:::
+
+			::: subtitle
+			A *fine* subtitle
+			:::
+
+			::: author regular
+			Another writer
+			:::
+			:::
+			"""
+		let written = try write(source, css: """
+			.titlepage { font-weight: bold !important }
+			.titlepage .title { font-weight: normal }
+			.regular { font-weight: normal }
+			""")
+		#expect(try written.style(PagesStyleID.title).charProperties?.bold == false)
+		#expect(try written.style(PagesTitlePageRole.author.styleID).charProperties?.bold == true)
+		#expect(try written.style(PagesTitlePageRole.subtitle.styleID).charProperties?.bold == true)
+		#expect(written.file.document.paragraphs[0].bold == false)
+		#expect(written.file.document.paragraphs[1].bold)
+		#expect(written.file.markdown().contains("**Book**"))
+		#expect(written.file.markdown().contains("*fine*"))
+		let direct = try write(Self.titlePage, styles: .init(classes: ["author": .init(fontWeight: .bold)]))
+		#expect(try direct.style(PagesTitlePageRole.author.styleID).charProperties?.bold == true)
+	}
+
+	@Test("Absent and unsupported weights preserve defaults", arguments: ["", ".title { font-weight: 400 }", ".author { font-weight: bolder }"])
+	func defaultFontWeights(css: String) throws {
+		let baseline = try write(Self.titlePage)
+		let written = try write(Self.titlePage, css: css)
+		for role in PagesTitlePageRole.allCases {
+			#expect(try written.style(role.styleID).charProperties?.bold == baseline.style(role.styleID).charProperties?.bold)
+		}
+	}
+
 	@Test("The caller sets a style's colour, with a stylesheet or without")
 	func colours() throws {
 		func red(_ written: Written, _ role: PagesTitlePageRole) throws -> Float? {

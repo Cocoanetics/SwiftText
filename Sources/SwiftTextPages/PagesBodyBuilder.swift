@@ -151,8 +151,9 @@ struct BodyParagraph {
 	var alignment: UInt64?
 	/// The title-page style (`::: subtitle`) of a paragraph that isn't a heading.
 	var titlePageRole: PagesTitlePageRole?
-	/// The colour (`RRGGBB`) a stylesheet gives the paragraph's title-page style.
+	/// CSS colour (`RRGGBB`) and weight overrides for the paragraph's title-page style.
 	var textColor: String?
+	var fontWeight: MarkdownBlockStyles.FontWeight?
 
 	/// An alert paragraph: its kind (`"note"`, `"warning"`, …), its role in the box and
 	/// the spacing the box layout gave it. Each distinct role is one style variation.
@@ -946,12 +947,12 @@ enum PagesBodySerializer {
 		return writer.bytes
 	}
 
-	/// Returns a style payload with bold set in its char_properties (field 1).
-	static func settingBold(in stylePayload: [UInt8]) -> [UInt8] {
+	/// Returns a style payload with bold explicitly set or cleared in its char_properties (field 1).
+	static func settingBold(in stylePayload: [UInt8], bold: Bool = true) -> [UInt8] {
 		editCharProperties(in: stylePayload) { fields in
 			var inner = ProtobufWriter()
 			for field in fields where field.number != 1 { inner.append(field) }
-			inner.varintField(1, 1)
+			inner.varintField(1, bold ? 1 : 0)
 			return inner.bytes
 		}
 	}

@@ -2,7 +2,7 @@ import SwiftTextMarkdown
 
 /// Lays out blocks inside fenced divs and headings with classes the way a stylesheet does
 /// in the PDF and EPUB outputs: alignment, space above and, for the title-page styles, the
-/// text colour.
+/// text colour and weight.
 struct PagesBlockLayout {
 	/// An element that is open around the block being written.
 	struct OpenElement {
@@ -47,6 +47,7 @@ struct PagesBlockLayout {
 		}
 		if paragraph.titlePageStyle != nil {
 			paragraph.textColor = resolved.last { $0.color != nil }?.color?.value
+			paragraph.fontWeight = resolved.last { $0.fontWeight != nil }?.fontWeight?.value
 		}
 
 		// Space above: margins collapse with each other, padding separates them.

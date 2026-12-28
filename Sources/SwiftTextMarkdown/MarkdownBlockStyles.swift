@@ -2,8 +2,8 @@ import Foundation
 
 /// The layout a stylesheet gives blocks through their classes (`::: centre`,
 /// `# Title {.title}`), for the writers that don't read CSS (Pages): `text-align`, the
-/// space above (`margin-top`, `padding-top`, also from the shorthands) and `color`. The
-/// same `--css` file and Markdown attributes therefore lay out a block in every format.
+/// space above (`margin-top`, `padding-top`, also from the shorthands), `color` and
+/// `font-weight` (normal/bold). The same `--css` file and Markdown attributes therefore lay out a block in every format.
 ///
 /// Selectors are type and class selectors, alone or combined (`.centre`, `div.book.centre`),
 /// and descendants of them (`.titlepage .subtitle`). Selectors with other combinators, ids,
@@ -11,6 +11,11 @@ import Foundation
 /// Between declarations `!important` wins first, then specificity, then order. Colours are
 /// written as in ``MarkdownAlertColors``: hexadecimal, `rgb()` or `rgba()`.
 public struct MarkdownBlockStyles: Sendable, Equatable {
+	/// The supported CSS font weights.
+	public enum FontWeight: String, Sendable, Equatable {
+		case normal, bold
+	}
+
 	/// What a class sets; `nil` leaves the writer's default.
 	public struct Style: Sendable, Equatable {
 		public var textAlign: MarkdownTextAlignment.Alignment?
@@ -18,13 +23,15 @@ public struct MarkdownBlockStyles: Sendable, Equatable {
 		public var paddingTop: MarkdownLength?
 		/// A colour such as `#1A5276`.
 		public var color: String?
+		public var fontWeight: FontWeight?
 
 		public init(textAlign: MarkdownTextAlignment.Alignment? = nil, marginTop: MarkdownLength? = nil,
-		            paddingTop: MarkdownLength? = nil, color: String? = nil) {
+		            paddingTop: MarkdownLength? = nil, color: String? = nil, fontWeight: FontWeight? = nil) {
 			self.textAlign = textAlign
 			self.marginTop = marginTop
 			self.paddingTop = paddingTop
 			self.color = color
+			self.fontWeight = fontWeight
 		}
 	}
 
@@ -53,6 +60,7 @@ public struct MarkdownBlockStyles: Sendable, Equatable {
 		public var paddingTop: Declared<MarkdownLength>?
 		/// `RRGGBB`.
 		public var color: Declared<String>?
+		public var fontWeight: Declared<FontWeight>?
 	}
 
 	private enum Value: Sendable, Equatable {
@@ -60,6 +68,7 @@ public struct MarkdownBlockStyles: Sendable, Equatable {
 		case marginTop(MarkdownLength)
 		case paddingTop(MarkdownLength)
 		case color(String)
+		case fontWeight(FontWeight)
 	}
 
 	private struct Declaration: Sendable, Equatable {
@@ -88,7 +97,7 @@ public struct MarkdownBlockStyles: Sendable, Equatable {
 		for (name, style) in classes.sorted(by: { $0.key < $1.key }) {
 			let values: [Value?] = [
 				style.textAlign.map(Value.textAlign), style.marginTop.map(Value.marginTop), style.paddingTop.map(Value.paddingTop),
-				style.color.flatMap(MarkdownAlertColors.hexColor(in:)).map(Value.color)
+				style.color.flatMap(MarkdownAlertColors.hexColor(in:)).map(Value.color), style.fontWeight.map(Value.fontWeight)
 			]
 			rules.append(Rule(selector: [Element(tag: "", classes: [name])],
 			                  declarations: values.compactMap { $0 }.map { Declaration(value: $0, important: false) }))
@@ -129,6 +138,7 @@ public struct MarkdownBlockStyles: Sendable, Equatable {
 					case .marginTop(let value): resolved.marginTop = Declared(value: value, namesClass: namesClass)
 					case .paddingTop(let value): resolved.paddingTop = Declared(value: value, namesClass: namesClass)
 					case .color(let value): resolved.color = Declared(value: value, namesClass: namesClass)
+					case .fontWeight(let value): resolved.fontWeight = Declared(value: value, namesClass: namesClass)
 					}
 				}
 			}
@@ -183,6 +193,7 @@ public struct MarkdownBlockStyles: Sendable, Equatable {
 			case "padding-top": value = MarkdownLength(css: text).map(Value.paddingTop)
 			case "margin": value = top(ofShorthand: text).map(Value.marginTop)
 			case "padding": value = top(ofShorthand: text).map(Value.paddingTop)
+			case "font-weight": value = FontWeight(rawValue: text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()).map(Value.fontWeight)
 			case "color": value = MarkdownAlertColors.hexColor(in: text).map(Value.color)
 			default: value = nil
 			}
