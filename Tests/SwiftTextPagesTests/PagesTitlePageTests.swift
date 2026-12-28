@@ -164,7 +164,7 @@ struct PagesTitlePageTests {
 			MarkdownToPages.paragraphs("::: outer\n::: inner\nA\n:::\nB\n:::", blockStyles: MarkdownBlockStyles(css: css)).map(\.alignment)
 		}
 		#expect(alignments(".outer { text-align: center } .inner { text-align: right }") == [1, 2])
-		#expect(alignments("p { text-align: justify } .outer { text-align: center }") == [nil, nil])
+		#expect(alignments("p { text-align: justify } .outer { text-align: center }") == [3, 3])
 		#expect(alignments("p { text-align: justify } .outer p { text-align: center }") == [2, 2])
 	}
 
@@ -180,7 +180,26 @@ struct PagesTitlePageTests {
 		#expect(spaces(".outer { margin-top: 20pt; padding-top: 100pt }") == [nil, 136, nil])
 		#expect(spaces(".outer { margin: 2em 0 }") == [nil, 22, nil])
 		#expect(spaces(".x { margin-top: 2em }") == [nil, 36, nil])           // of the heading's 18pt
-		#expect(spaces("h2, p { margin-top: 90pt }") == [nil, nil, nil])
+		#expect(spaces("h2, p { margin-top: 90pt }") == [nil, 90, 90, 90])
+	}
+
+	@Test("Heading type selectors preserve padding at page breaks, like classes", arguments: [1, 2, 5])
+	func headingTypePadding(level: Int) throws {
+		let marker = String(repeating: "#", count: level)
+		let source = "Before\n\n\(marker) Chapter {.chapter}\n\nAfter"
+		let typed = try write(source, css: "h\(level) { padding-top: 90pt; text-align: center }", pageBreakBeforeHeadingLevel: level)
+		let named = try write(source, css: ".chapter { padding-top: 90pt; text-align: center }", pageBreakBeforeHeadingLevel: level)
+		let styles = try typed.paragraphStyles()
+		let namedStyles = try named.paragraphStyles()
+		#expect(styles.map { $0.paraProperties?.spaceAfter } == namedStyles.map { $0.paraProperties?.spaceAfter })
+		#expect(styles.map { $0.paraProperties?.pageBreakBefore } == namedStyles.map { $0.paraProperties?.pageBreakBefore })
+		try #require(styles.count == 4)
+		#expect(styles[1].paraProperties?.pageBreakBefore == true)
+		let heading = BodyParagraph(text: "", paragraphStyle: PagesStyleID.heading(level: level))
+		#expect(styles[1].paraProperties?.spaceAfter == 90 + PagesWriter.baseSpacing(of: heading).before)
+		#expect(styles[2].paraProperties?.pageBreakBefore == false)
+		#expect(styles[2].paraProperties?.alignment == 2)
+		#expect(typed.file.markdown() == "Before\n\n\(String(repeating: "#", count: min(level, 4))) Chapter\n\nAfter")
 	}
 
 	@Test("Padding is added to the space after whatever comes before", arguments: [
