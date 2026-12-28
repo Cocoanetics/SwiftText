@@ -1,4 +1,5 @@
 import Foundation
+import Markdown
 import Testing
 
 @testable import SwiftTextPages
@@ -73,6 +74,79 @@ struct PagesCalloutTests {
 		#expect(laidOut.count == 9)
 		#expect(laidOut[4].isSeparator)
 		#expect(laidOut[4].callout == nil)
+	}
+
+	@Test("An image inside an alert stays in one box through layout and Pages read-back")
+	func imageInsideAlertStaysInSingleBox() throws {
+		let markdown = """
+		> [!EXAMPLE]
+		> Sincerely,
+		>
+		> ![Signature](signature.png){width=40%}
+		>
+		> A. Writer
+		"""
+		let paragraphs = MarkdownToPages.paragraphs(markdown)
+		let image = try #require(paragraphs.first { $0.image != nil })
+		#expect(image.callout?.kind == "example")
+		#expect(image.callout?.role == .body)
+		#expect(image.text == "\u{FFFC}")
+		#expect(image.image?.source == "signature.png")
+		#expect(image.image?.alt == "Signature")
+		#expect(image.image?.width == .percent(40))
+		let laidOut = PagesBoxLayout.apply(to: paragraphs, fontSize: 11, baseSpacing: PagesWriter.baseSpacing(of:))
+		#expect(laidOut.compactMap { $0.callout?.role } == [.start, .title, .body, .body, .body, .end])
+		#expect(laidOut.count == 6)
+
+		let directory = FileManager.default.temporaryDirectory.appendingPathComponent("callout-image-\(UUID().uuidString)")
+		try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+		defer { try? FileManager.default.removeItem(at: directory) }
+		try PagesImageTests.onePixelPNG.write(to: directory.appendingPathComponent("signature.png"))
+		let url = directory.appendingPathComponent("box.pages")
+		try MarkdownToPages.convert(markdown, to: url, baseURL: directory)
+		let file = try PagesFile(url: url)
+		// Pages read-back currently omits image alt text and width attributes.
+		let expected = markdown.replacingOccurrences(of: "![Signature](signature.png){width=40%}", with: "![](signature.png)")
+		#expect(file.markdown() == expected)
+		let document = file.markdownDocument()
+		#expect(document.childCount == 1)
+		let quote = try #require(document.child(at: 0) as? BlockQuote)
+		let alert = try #require(MarkdownAlertBlock.detect(in: quote))
+		#expect(alert.kind == "example")
+		#expect(alert.body.count == 3)
+		#expect((alert.body.first as? Paragraph)?.plainText == "Sincerely,")
+		let imageParagraph = try #require(alert.body.dropFirst().first as? Paragraph)
+		let readImage = try #require(imageParagraph.child(at: 0) as? Image)
+		#expect(readImage.source == "signature.png")
+		#expect((alert.body.last as? Paragraph)?.plainText == "A. Writer")
+		let extracted = try file.extractImages(to: directory.appendingPathComponent("extracted"))
+		let extractedImage = try #require(extracted.first)
+		#expect(try Data(contentsOf: extractedImage) == PagesImageTests.onePixelPNG)
+	}
+
+	@Test("Images outside alerts stay outside, and adjacent image alerts stay separate")
+	func imageAlertBoundaries() throws {
+		let alert = "> [!EXAMPLE]\n> ![](signature.png){width=40%}"
+		let markdown = "\(alert)\n\n\(alert)\n\n![](signature.png){width=40%}"
+		let paragraphs = MarkdownToPages.paragraphs(markdown)
+		#expect(paragraphs.last?.callout == nil)
+		#expect(paragraphs.last?.image?.width == .percent(40))
+		let laidOut = PagesBoxLayout.apply(to: paragraphs, fontSize: 11, baseSpacing: PagesWriter.baseSpacing(of:))
+		#expect(laidOut.compactMap { $0.callout?.role } == [.start, .title, .body, .end, .start, .title, .body, .end])
+		#expect(laidOut.filter { $0.isSeparator }.count == 1)
+		#expect(laidOut.last?.callout == nil)
+		let directory = FileManager.default.temporaryDirectory.appendingPathComponent("callout-boundaries-\(UUID().uuidString)")
+		try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+		defer { try? FileManager.default.removeItem(at: directory) }
+		try PagesImageTests.onePixelPNG.write(to: directory.appendingPathComponent("signature.png"))
+		let url = directory.appendingPathComponent("boxes.pages")
+		try MarkdownToPages.convert(markdown, to: url, baseURL: directory)
+		let file = try PagesFile(url: url)
+		#expect(file.markdown() == markdown.replacingOccurrences(of: "{width=40%}", with: ""))
+		let children = Array(file.markdownDocument().children)
+		#expect(children.count == 3)
+		#expect(children.prefix(2).allSatisfy { $0 is BlockQuote })
+		#expect(children.last is Paragraph)
 	}
 
 	@Test("Each kind gets a style variation named for it, in its palette")

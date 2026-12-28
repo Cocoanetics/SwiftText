@@ -298,6 +298,7 @@ private struct BlockVisitor: MarkupVisitor {
 			emitParagraph(BodyParagraph(
 				text: "\u{FFFC}",
 				paragraphStyle: PagesStyleID.body,
+				callout: calloutBodyRole,
 				image: BodyParagraph.ImageRef(source: source, alt: swiftMarkdownPlainText(of: image), width: imageAttributes?.imageWidth)
 			))
 			return
