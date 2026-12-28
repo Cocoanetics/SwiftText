@@ -429,6 +429,43 @@ extension WebKitIntegrationTests {
 		}
 	}
 
+	/// Holds WebKit's `afterprint` back from every listener added later, and has `then` run in its place.
+	private func holdBackAfterprint(then: String) -> String {
+		"""
+		window.addEventListener('afterprint', event => {
+			if (!event.isTrusted) return;
+			event.stopImmediatePropagation();
+			\(then)
+		}, { capture: true });
+		void 0;
+		"""
+	}
+
+	/// The page can see the end of a print later than WebKit's own process does (#335). That happens
+	/// rarely, so the page delays the event here.
+	@Test("An export returns only once the page has seen the print end", .timeLimit(.minutes(2)))
+	func exportWaitsForThePageToSeeThePrintEnd() async throws {
+		let browser = self.browser(chapters([("late", "<h2>head-late</h2><p>\(lines("late"))</p>")], filler: 890))
+		let webView = try await browser.loadedWebView()
+		_ = try await webView.evaluateJavaScript(holdBackAfterprint(then: "setTimeout(() => window.dispatchEvent(new Event('afterprint')), 300);"))
+		_ = try await webView.evaluateJavaScript("window.printsEnded = 0; window.addEventListener('afterprint', () => { window.printsEnded += 1; }); void 0;")
+		for index in 1 ... 2 {
+			let document = try #require(PDFDocument(data: try await browser.exportPaginatedPDFData(paperSize: paper)))
+			let ended = try await webView.evaluateJavaScript("window.printsEnded") as? Int
+			#expect(ended == index, "export \(index) returned before the page saw its print end")
+			#expect(pages(of: "head-late", in: document) == pages(of: "next-late", in: document), "export \(index) was not prepared")
+		}
+	}
+
+	@Test("A page that never sees the print end does not hold up the export", .timeLimit(.minutes(2)))
+	func missingPrintEndDoesNotHang() async throws {
+		let webView = try await browser(chapters([("lost", "<p>text-lost</p>")], filler: 300)).loadedWebView()
+		_ = try await webView.evaluateJavaScript(holdBackAfterprint(then: ""))
+		let data = try await WebKitBrowser.paginatedPDFData(from: webView, paperSize: paper, endTimeout: 0.5)
+		let document = try #require(PDFDocument(data: data))
+		#expect(pages(of: "text-lost", in: document).count == 1)
+	}
+
 	/// WebKit announces a print to the page, which is prepared at that moment, only if the print before
 	/// has ended. It ends one from a timer that has to wait while a panel is open or the machine is busy.
 	@Test("Each of many prints in a row is prepared, also while a panel is open", .timeLimit(.minutes(2)))

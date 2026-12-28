@@ -598,9 +598,10 @@ package class WebKitBrowser: NSObject, WKNavigationDelegate {
 		}
 	}
 	#else
-	/// Renders the loaded page through AppKit's print pipeline.
+	/// Renders the loaded page through AppKit's print pipeline, and returns once the page has seen
+	/// the print end, or `endTimeout` seconds after WebKit was to end it.
 	@MainActor
-	static func paginatedPDFData(from webView: WKWebView, paperSize: CGSize) async throws -> Data {
+	static func paginatedPDFData(from webView: WKWebView, paperSize: CGSize, endTimeout: TimeInterval = 10) async throws -> Data {
 		let tempURL = FileManager.default.temporaryDirectory
 			.appendingPathComponent(UUID().uuidString)
 			.appendingPathExtension("pdf")
@@ -622,8 +623,16 @@ package class WebKitBrowser: NSObject, WKNavigationDelegate {
 		printOperation.showsPrintPanel = false
 		printOperation.showsProgressPanel = false
 
-		let helper = PrintOperationHelper()
-		return try await helper.run(printOperation, outputURL: tempURL)
+		let pageEnd = PrintEndObserver(webView: webView)
+		await pageEnd.observeNextPrint()
+		let printed: Result<Data, Error>
+		do {
+			printed = .success(try await PrintOperationHelper().run(printOperation, outputURL: tempURL))
+		} catch {
+			printed = .failure(error)
+		}
+		await pageEnd.wait(timeout: endTimeout)
+		return try printed.get()
 	}
 	#endif
 
@@ -1091,73 +1100,4 @@ public enum WebKitBrowserError: Error, LocalizedError {
 		}
 	}
 }
-
-// MARK: - Print Operation Helper
-
-#if !canImport(UIKit)
-/// Bridges NSPrintOperation's delegate callback to async/await. AppKit-only:
-/// the UIKit pipeline needs no such bridge — `UIPrintPageRenderer` paginates
-/// synchronously and draws straight into a PDF context.
-@available(macOS 10.15, *)
-private class PrintOperationHelper: NSObject {
-	private var continuation: CheckedContinuation<Data, Error>?
-	private var outputURL: URL?
-
-	@MainActor
-	func run(_ operation: NSPrintOperation, outputURL: URL) async throws -> Data {
-		self.outputURL = outputURL
-		defer { Self.endPrint() }
-
-		return try await withCheckedThrowingContinuation { continuation in
-			self.continuation = continuation
-			operation.runModal(
-				for: NSWindow(),
-				delegate: self,
-				didRun: #selector(printOperationDidRun(_:success:contextInfo:)),
-				contextInfo: nil
-			)
-		}
-	}
-
-	/// Has WebKit end the print before the web view is used again.
-	///
-	/// WebKit does so from a timer in the main run loop's default mode, some time after the operation
-	/// has finished: late on a busy machine, and not at all while a panel or a menu keeps the loop in
-	/// another mode. A print that starts earlier is taken for a part of the one before. The page gets
-	/// no `beforeprint` for it, on which `prepareTablesForPrinting(in:paperSize:)` relies.
-	///
-	/// Timers fire in the order of their dates, so WebKit's has fired when the one set here has.
-	@MainActor
-	private static func endPrint() {
-		let timer = Timer(timeInterval: 0, repeats: false) { _ in }
-		RunLoop.main.add(timer, forMode: .default)
-		while timer.isValid {
-			RunLoop.main.run(mode: .default, before: .distantPast)
-		}
-	}
-
-	@objc func printOperationDidRun(_ operation: NSPrintOperation, success: Bool, contextInfo: UnsafeMutableRawPointer?) {
-		guard let outputURL else {
-			continuation?.resume(throwing: WebKitBrowserError.printFailed)
-			return
-		}
-
-		if success, FileManager.default.fileExists(atPath: outputURL.path) {
-			do {
-				let data = try Data(contentsOf: outputURL)
-				try? FileManager.default.removeItem(at: outputURL)
-				continuation?.resume(returning: data)
-			} catch {
-				try? FileManager.default.removeItem(at: outputURL)
-				continuation?.resume(throwing: error)
-			}
-		} else {
-			try? FileManager.default.removeItem(at: outputURL)
-			continuation?.resume(throwing: WebKitBrowserError.printFailed)
-		}
-	}
-}
-
-#endif
-
 #endif
