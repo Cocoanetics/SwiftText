@@ -39,12 +39,9 @@ struct PagesBlockLayout {
 		let path = open.map(\.element) + [block]
 		let resolved = path.indices.map { styles.resolve(Array(path[...$0])) }
 
-		// Inherited from the nearest element that declares it. A rule for a bare type (`p`)
-		// wins over a div's too, but it is the paragraph style's business.
-		func isLocal<Value>(_ declared: MarkdownBlockStyles.Declared<Value>, _ index: Int) -> Bool {
-			declared.namesClass || path[index].tag == "div"
-		}
-		if let index = path.indices.last(where: { resolved[$0].textAlign != nil }), let align = resolved[index].textAlign, isLocal(align, index),
+		// Alignment is inherited from the nearest element that declares it; the block's
+		// own type selector takes precedence over alignment inherited from a div.
+		if let align = resolved.last(where: { $0.textAlign != nil })?.textAlign,
 		   paragraph.titlePageStyle?.appearance.alignment != align.value {
 			paragraph.alignment = align.value.pagesValue
 		}
@@ -62,7 +59,7 @@ struct PagesBlockLayout {
 			guard isBlock || open[index].isAtStart else { continue }
 			let fontSize = isBlock ? paragraph.styleFontSize ?? bodyFontSize : bodyFontSize
 			func points(_ declared: MarkdownBlockStyles.Declared<MarkdownLength>?) -> Float? {
-				guard let declared, isLocal(declared, index) else { return nil }
+				guard let declared else { return nil }
 				isDeclared = true
 				return max(0, Float(declared.value.points(fontSize: Double(fontSize), bodyFontSize: Double(bodyFontSize),
 				                                          textWidth: Double(PagesImageBuilder.columnWidth))))

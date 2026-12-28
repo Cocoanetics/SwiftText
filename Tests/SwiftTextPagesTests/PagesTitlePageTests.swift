@@ -109,6 +109,44 @@ struct PagesTitlePageTests {
 		#expect(written.dataFiles.count == 1)
 	}
 
+	@Test("Standalone images stay in the text flow before every block", arguments: [
+		("", 480, 240), ("{width=25%}", 480, 240), ("{width=2in}", 480, 240), ("{width=100%}", 480, 240), ("", 32, 16)
+	] as [(String, UInt32, UInt32)], [
+		"::: centre\nCentred\n:::", "![](pic.png){width=2in}", "## Heading", "- Item", "| A | B |\n|---|---|\n| C | D |"
+	])
+	func imageTextFlow(image: (attributes: String, width: UInt32, height: UInt32), following: String) throws {
+		let written = try write("Before 😀\n\n![](pic.png)\(image.attributes)\n\n\(following)\n\nAfter",
+		                        css: ".centre { text-align: center }", image: png(width: image.width, height: image.height))
+		let images = written.objects.values.filter { $0.type == 3005 }
+		#expect(images.count == (following.hasPrefix("!") ? 2 : 1))
+		for image in images {
+			let drawable = try #require(ProtobufMessage(image.payload).message(1))
+			let wrap = try #require(drawable.message(3))
+			#expect(wrap.varint(1) == 0) // in the text flow, never automatic/around (4)
+			#expect(wrap.float(4) == 0)  // no floating-object wrap margin
+			let storageID = try #require(drawable.message(2)?.varint(1))
+			let storage = ProtobufMessage(try #require(written.objects[storageID]).payload)
+			let text = String(decoding: try #require(storage.bytes(3)), as: UTF8.self)
+			let runs = try #require(storage.message(9)).messages(1)
+			let imageRuns = runs.filter { run in
+				guard let id = run.message(2)?.varint(1), let object = written.objects[id], object.type == 2003 else { return false }
+				let attachment = TSWP_DrawableAttachmentArchive(ProtobufMessage(object.payload))
+				return attachment.drawable?.identifier == image.identifier
+			}
+			try #require(imageRuns.count == 1)
+			let attachmentID = try #require(imageRuns[0].message(2)?.varint(1))
+			let attachment = TSWP_DrawableAttachmentArchive(ProtobufMessage(try #require(written.objects[attachmentID]).payload))
+			#expect(attachment.hOffsetType == 0 && attachment.hOffset == 0)
+			#expect(attachment.vOffsetType == 0 && attachment.vOffset == 0)
+			let offset = Int(try #require(imageRuns[0].varint(1)))
+			let units = Array(text.utf16)
+			try #require(offset > 0 && offset + 1 < units.count)
+			#expect(units[offset - 1] == 0x2029 && units[offset] == 0xFFFC && units[offset + 1] == 0x2029)
+		}
+		#expect(written.file.markdown().hasPrefix("Before 😀\n\n![](pic.png)"))
+		#expect(written.file.markdown().hasSuffix("After"))
+	}
+
 	// MARK: - Alignment and spacing
 
 	@Test("A class centres its block and nothing else")
@@ -126,7 +164,7 @@ struct PagesTitlePageTests {
 			MarkdownToPages.paragraphs("::: outer\n::: inner\nA\n:::\nB\n:::", blockStyles: MarkdownBlockStyles(css: css)).map(\.alignment)
 		}
 		#expect(alignments(".outer { text-align: center } .inner { text-align: right }") == [1, 2])
-		#expect(alignments("p { text-align: justify } .outer { text-align: center }") == [nil, nil])
+		#expect(alignments("p { text-align: justify } .outer { text-align: center }") == [3, 3])
 		#expect(alignments("p { text-align: justify } .outer p { text-align: center }") == [2, 2])
 	}
 
@@ -142,7 +180,26 @@ struct PagesTitlePageTests {
 		#expect(spaces(".outer { margin-top: 20pt; padding-top: 100pt }") == [nil, 136, nil])
 		#expect(spaces(".outer { margin: 2em 0 }") == [nil, 22, nil])
 		#expect(spaces(".x { margin-top: 2em }") == [nil, 36, nil])           // of the heading's 18pt
-		#expect(spaces("h2, p { margin-top: 90pt }") == [nil, nil, nil])
+		#expect(spaces("h2, p { margin-top: 90pt }") == [nil, 90, 90, 90])
+	}
+
+	@Test("Heading type selectors preserve padding at page breaks, like classes", arguments: [1, 2, 5])
+	func headingTypePadding(level: Int) throws {
+		let marker = String(repeating: "#", count: level)
+		let source = "Before\n\n\(marker) Chapter {.chapter}\n\nAfter"
+		let typed = try write(source, css: "h\(level) { padding-top: 90pt; text-align: center }", pageBreakBeforeHeadingLevel: level)
+		let named = try write(source, css: ".chapter { padding-top: 90pt; text-align: center }", pageBreakBeforeHeadingLevel: level)
+		let styles = try typed.paragraphStyles()
+		let namedStyles = try named.paragraphStyles()
+		#expect(styles.map { $0.paraProperties?.spaceAfter } == namedStyles.map { $0.paraProperties?.spaceAfter })
+		#expect(styles.map { $0.paraProperties?.pageBreakBefore } == namedStyles.map { $0.paraProperties?.pageBreakBefore })
+		try #require(styles.count == 4)
+		#expect(styles[1].paraProperties?.pageBreakBefore == true)
+		let heading = BodyParagraph(text: "", paragraphStyle: PagesStyleID.heading(level: level))
+		#expect(styles[1].paraProperties?.spaceAfter == 90 + PagesWriter.baseSpacing(of: heading).before)
+		#expect(styles[2].paraProperties?.pageBreakBefore == false)
+		#expect(styles[2].paraProperties?.alignment == 2)
+		#expect(typed.file.markdown() == "Before\n\n\(String(repeating: "#", count: min(level, 4))) Chapter\n\nAfter")
 	}
 
 	@Test("Padding is added to the space after whatever comes before", arguments: [
