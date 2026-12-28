@@ -49,6 +49,7 @@ private struct PresentationalHints {
 		case "div": textAlign(legacy: true)
 		case "p", "h1", "h2", "h3", "h4", "h5", "h6": textAlign(legacy: false)
 		case "font": font()
+		case "ol": orderedList()
 		default: break
 		}
 	}
@@ -58,6 +59,20 @@ private struct PresentationalHints {
 	}
 
 	// MARK: - Elements
+
+	private mutating func orderedList() {
+		// These keywords are case-sensitive: `a` and `A` select different markers.
+		let value: String
+		switch element.attributeValue("type") {
+		case "1": value = "decimal"
+		case "a": value = "lower-alpha"
+		case "A": value = "upper-alpha"
+		case "i": value = "lower-roman"
+		case "I": value = "upper-roman"
+		default: return
+		}
+		css.append("list-style-type: \(value)")
+	}
 
 	private mutating func body() {
 		background()

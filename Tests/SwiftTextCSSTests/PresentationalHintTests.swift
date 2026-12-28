@@ -39,6 +39,101 @@ struct PresentationalHintTests {
 		(resolver ?? self.resolver).style(for: element, inheriting: parent, rootFontSize: 16)
 	}
 
+	@Test("Ordered-list type attributes preserve case and inherit to list items")
+	func orderedListTypeAttribute() {
+		let cases: [(String, ListStyleType)] = [
+			("a", .lowerAlpha), ("A", .upperAlpha),
+			("i", .lowerRoman), ("I", .upperRoman), ("1", .decimal)
+		]
+		for (type, expected) in cases {
+			let list = Element("ol", ["type": type])
+			let item = list.adding(Element("li"))
+			let listStyle = style(list)
+			#expect(listStyle.listStyleType == expected)
+			#expect(style(item, parent: listStyle).listStyleType == expected)
+		}
+	}
+
+	@Test("Ordered-list hints yield to author rules, inline styles and shorthand")
+	func orderedListTypeCSSOverrides() {
+		for css in ["* { list-style-type: square }", "ol { list-style-type: square }",
+		            "ol { list-style: square inside }"] {
+			let resolver = StyleResolver(authorStyleSheets: [css])
+			let list = Element("ol", ["type": "a"])
+			let item = list.adding(Element("li"))
+			let listStyle = style(list, resolver: resolver)
+			#expect(listStyle.listStyleType == .square)
+			#expect(style(item, resolver: resolver, parent: listStyle).listStyleType == .square)
+		}
+		for css in ["list-style-type: upper-roman", "list-style: upper-roman inside"] {
+			let list = Element("ol", ["type": "a", "style": css])
+			let item = list.adding(Element("li"))
+			let listStyle = style(list)
+			#expect(listStyle.listStyleType == .upperRoman)
+			#expect(style(item, parent: listStyle).listStyleType == .upperRoman)
+		}
+		let list = Element("ol", ["type": "a"])
+		let item = list.adding(Element("li", ["style": "list-style-type: decimal"]))
+		#expect(style(item, parent: style(list)).listStyleType == .decimal)
+	}
+
+	@Test("List shorthand and longhand compete in source order and reset omitted types")
+	func orderedListShorthandSourceOrder() {
+		let cases: [(String, ListStyleType)] = [
+			("list-style: square inside; list-style-type: upper-roman", .upperRoman),
+			("list-style-type: upper-roman; list-style: square inside", .square),
+			("list-style-type: upper-roman; list-style: inside", .disc),
+			("list-style: url(marker.png)", .disc),
+			("list-style: none", .none),
+			("list-style: initial", .disc),
+			("list-style: square square", .lowerAlpha)
+		]
+		for (css, expected) in cases {
+			let list = Element("ol", ["type": "a", "style": css])
+			#expect(style(list).listStyleType == expected)
+			let resolver = StyleResolver(authorStyleSheets: ["ol { \(css) }"])
+			#expect(style(Element("ol", ["type": "a"]), resolver: resolver).listStyleType == expected)
+		}
+	}
+
+	@Test("List shorthand expands all longhands and resets omitted components")
+	func listShorthandLonghands() {
+		let cases = [
+			("square", ["square", "outside", "none"]),
+			("inside", ["disc", "inside", "none"]),
+			("none", ["none", "outside", "none"]),
+			("none square", ["square", "outside", "none"]),
+			("none none inside", ["none", "inside", "none"]),
+			("inherit", ["inherit", "inherit", "inherit"]),
+			("initial", ["initial", "initial", "initial"]),
+			("unset", ["unset", "unset", "unset"])
+		]
+		for (css, expected) in cases {
+			let longhands = expandListStyle(tokenizeComponentValues(css))
+			#expect(longhands.map { $0.name } == ["list-style-type", "list-style-position", "list-style-image"])
+			#expect(longhands.compactMap { $0.value.first?.identValue } == expected)
+		}
+		let image = expandListStyle(tokenizeComponentValues("square inside url(marker.png)"))
+		#expect(image.last?.value.first?.token == .url("marker.png"))
+		for css in ["square square", "inside outside", "none none square", "none none none", "invalid"] {
+			#expect(expandListStyle(tokenizeComponentValues(css)).isEmpty)
+		}
+	}
+
+	@Test("Absent or invalid ordered-list types retain ordinary numbering")
+	func orderedListTypeInvalidOrAbsent() {
+		for attributes in [[:], ["type": ""], ["type": "invalid"], ["type": "lower-alpha"],
+		                   ["type": " a "], ["type": "a; color: red"]] {
+			let list = Element("ol", attributes)
+			let item = list.adding(Element("li"))
+			let listStyle = style(list)
+			#expect(presentationalHints(for: list).isEmpty)
+			#expect(listStyle.listStyleType == .decimal)
+			#expect(style(item, parent: listStyle).listStyleType == .decimal)
+		}
+		#expect(style(Element("ul", ["type": "A"])).listStyleType == .disc)
+	}
+
 	@Test("Dimension attributes become width and height")
 	func dimensions() {
 		let image = style(Element("img", ["width": "250", "height": " 44 "]))
