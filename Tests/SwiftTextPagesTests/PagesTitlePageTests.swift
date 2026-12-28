@@ -109,6 +109,44 @@ struct PagesTitlePageTests {
 		#expect(written.dataFiles.count == 1)
 	}
 
+	@Test("Standalone images stay in the text flow before every block", arguments: [
+		("", 480, 240), ("{width=25%}", 480, 240), ("{width=2in}", 480, 240), ("{width=100%}", 480, 240), ("", 32, 16)
+	] as [(String, UInt32, UInt32)], [
+		"::: centre\nCentred\n:::", "![](pic.png){width=2in}", "## Heading", "- Item", "| A | B |\n|---|---|\n| C | D |"
+	])
+	func imageTextFlow(image: (attributes: String, width: UInt32, height: UInt32), following: String) throws {
+		let written = try write("Before 😀\n\n![](pic.png)\(image.attributes)\n\n\(following)\n\nAfter",
+		                        css: ".centre { text-align: center }", image: png(width: image.width, height: image.height))
+		let images = written.objects.values.filter { $0.type == 3005 }
+		#expect(images.count == (following.hasPrefix("!") ? 2 : 1))
+		for image in images {
+			let drawable = try #require(ProtobufMessage(image.payload).message(1))
+			let wrap = try #require(drawable.message(3))
+			#expect(wrap.varint(1) == 0) // in the text flow, never automatic/around (4)
+			#expect(wrap.float(4) == 0)  // no floating-object wrap margin
+			let storageID = try #require(drawable.message(2)?.varint(1))
+			let storage = ProtobufMessage(try #require(written.objects[storageID]).payload)
+			let text = String(decoding: try #require(storage.bytes(3)), as: UTF8.self)
+			let runs = try #require(storage.message(9)).messages(1)
+			let imageRuns = runs.filter { run in
+				guard let id = run.message(2)?.varint(1), let object = written.objects[id], object.type == 2003 else { return false }
+				let attachment = TSWP_DrawableAttachmentArchive(ProtobufMessage(object.payload))
+				return attachment.drawable?.identifier == image.identifier
+			}
+			try #require(imageRuns.count == 1)
+			let attachmentID = try #require(imageRuns[0].message(2)?.varint(1))
+			let attachment = TSWP_DrawableAttachmentArchive(ProtobufMessage(try #require(written.objects[attachmentID]).payload))
+			#expect(attachment.hOffsetType == 0 && attachment.hOffset == 0)
+			#expect(attachment.vOffsetType == 0 && attachment.vOffset == 0)
+			let offset = Int(try #require(imageRuns[0].varint(1)))
+			let units = Array(text.utf16)
+			try #require(offset > 0 && offset + 1 < units.count)
+			#expect(units[offset - 1] == 0x2029 && units[offset] == 0xFFFC && units[offset + 1] == 0x2029)
+		}
+		#expect(written.file.markdown().hasPrefix("Before 😀\n\n![](pic.png)"))
+		#expect(written.file.markdown().hasSuffix("After"))
+	}
+
 	// MARK: - Alignment and spacing
 
 	@Test("A class centres its block and nothing else")

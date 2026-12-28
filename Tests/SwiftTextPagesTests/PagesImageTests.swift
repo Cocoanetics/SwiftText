@@ -179,6 +179,21 @@ struct PagesImageTests {
 		#expect(markdown.components(separatedBy: "![](pic.png)").count - 1 == 3)
 	}
 
+	@Test("Consecutive narrow images read back in placement order, including repeated media")
+	func narrowImageOrder() throws {
+		let dir = FileManager.default.temporaryDirectory.appendingPathComponent("img-\(UUID().uuidString)")
+		try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+		defer { try? FileManager.default.removeItem(at: dir) }
+		try Self.onePixelPNG.write(to: dir.appendingPathComponent("first.png"))
+		// A valid 2×1 RGB PNG gives the second asset a distinct digest and name.
+		let second = try #require(Data(base64Encoded:
+			"iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAADUlEQVR4nGMwrVgFRAAIfgKv0E0H1AAAAABJRU5ErkJggg=="))
+		try second.write(to: dir.appendingPathComponent("second.png"))
+		let out = dir.appendingPathComponent("doc.pages")
+		try MarkdownToPages.convert("![](second.png){width=25%}\n\n![](first.png){width=2in}\n\n![](second.png){width=1in}", to: out, baseURL: dir)
+		#expect(try PagesFile(url: out).markdown() == "![](second.png)\n\n![](first.png)\n\n![](second.png)")
+	}
+
 	@Test("Inline images are scaled to the column width, then to one page's height")
 	func imageDisplaySizeFitsThePage() throws {
 		/// The header of a PNG of the given size (all `ImageDimensions` reads).

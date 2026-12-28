@@ -122,15 +122,17 @@ enum PagesImageBuilder {
         geometry.varintField(3, 3)
         geometry.fixed32Field(4, Float(0).bitPattern)
 
-        // #1.#3: a drawable defaults message Pages always writes.
-        var defaults = ProtobufWriter()
-        defaults.varintField(1, 4); defaults.varintField(2, 2); defaults.varintField(3, 1)
-        defaults.fixed32Field(4, Float(12).bitPattern); defaults.fixed32Field(5, Float(0.5).bitPattern); defaults.varintField(6, 0)
+        // #1.#3 exterior text wrap: type 0 places the attachment in the text flow.
+        // Type 4 (automatic wrap) lets following paragraphs run beside a narrow image,
+        // even though the drawable is referenced by a character in its own paragraph.
+        var wrap = ProtobufWriter()
+        wrap.varintField(1, 0); wrap.varintField(2, 2); wrap.varintField(3, 1)
+        wrap.fixed32Field(4, Float(0).bitPattern); wrap.fixed32Field(5, Float(0.5).bitPattern); wrap.varintField(6, 0)
 
         var drawable = ProtobufWriter()              // TSD.DrawableArchive super
         drawable.bytesField(1, geometry.bytes)
         drawable.bytesField(2, reference(bodyStorageID))   // parent storage
-        drawable.bytesField(3, defaults.bytes)
+        drawable.bytesField(3, wrap.bytes)
         drawable.varintField(5, 0)
         drawable.varintField(7, 1)
         drawable.varintField(12, 0)
