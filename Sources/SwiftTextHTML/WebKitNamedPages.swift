@@ -86,6 +86,7 @@ extension WebKitBrowser {
 		var blank: [Set<Int>] = []
 		var named: [Bool] = []
 		printedPageMargins = []
+		printedPageNames = []
 		let sequence = (0 ... count * 2).map { $0 } // gap, run, gap, run, ..., gap
 		for step in sequence {
 			let isRun = !step.isMultiple(of: 2)
@@ -153,6 +154,7 @@ extension WebKitBrowser {
 			if let document = PDFDocument(data: data) {
 				let margins = await resolvedPageMargins(in: webView, paperSize: size)
 				printedPageMargins += (0..<document.pageCount).map { margins[$0 == 0 ? 0 : ($0.isMultiple(of: 2) ? 2 : 1)] }
+				printedPageNames += Array(repeating: plan.name, count: document.pageCount)
 				documents.append(document)
 				blank.append(blankPages)
 				named.append(isRun)
