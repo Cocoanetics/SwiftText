@@ -160,9 +160,10 @@ public final class LayoutEngine {
 			let markerX = box.style.direction == .rtl
 				? contentX + contentWidth + gap        // right of the content box
 				: contentX - markerWidth - gap          // left of the content box
-			let fragment = TextFragment(text: marker, style: box.style,
+			var fragment = TextFragment(text: marker, style: box.style,
 			                            x: markerX, y: line.y,
 			                            width: markerWidth, baseline: line.y + line.baseline)
+			fragment.markerOwner = ObjectIdentifier(box)
 			line.fragments.insert(fragment, at: 0)
 		}
 
@@ -878,7 +879,7 @@ public final class LayoutEngine {
 			case .spacer(let edge):
 				// Percentages contribute nothing to an intrinsic width (CSS Sizing §5.2.1).
 				lineWidth += edge.width(percentageBasis: 0)
-			case .word(let word, let style, _, _):
+			case .word(let word, let style, _, _, _):
 				if hasContent, let space = pendingSpace {
 					lineWidth += fonts.font(for: space).width(of: " ", size: space.fontSize) + space.wordSpacing
 				}
@@ -921,7 +922,7 @@ public final class LayoutEngine {
 		/// the space before it wraps, and inside it only where its joined text may.
 		func addWords(_ group: Range<Int>) {
 			let wraps = tokens[group].lazy.compactMap { token -> Bool? in
-				guard case .word(_, let style, _, _) = token else { return nil }
+				guard case .word(_, let style, _, _, _) = token else { return nil }
 				return style.whiteSpace.wraps
 			}.first
 			prepareContent(wrapping: wraps ?? true)
@@ -1006,7 +1007,7 @@ public final class LayoutEngine {
 	private func minContentSegments(of group: ArraySlice<InlineToken>) -> [Double] {
 		let parts: [WordGroupPart] = group.compactMap { token in
 			switch token {
-			case .word(let word, let style, _, _): return .word(measureWord(word, style: style))
+			case .word(let word, let style, _, _, _): return .word(measureWord(word, style: style))
 			case .spacer(let edge): return .edge(edge, width: edge.width(percentageBasis: 0))
 			default: return nil
 			}

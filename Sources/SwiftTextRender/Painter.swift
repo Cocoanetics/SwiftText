@@ -79,6 +79,11 @@ public struct PageGeometry {
 }
 
 public final class Painter {
+	var semanticTree: SemanticTree?
+	var marking = Marking.none
+	var markedOwners: [SemanticTree.Sequence] = []
+	private var contentOwner: SemanticTree.Node?
+	private var deferredContentDepth = 0
 	public let stream = PDFStream()
 	private var geometry: PageGeometry
 	private let fonts: FontBook
@@ -177,6 +182,12 @@ public final class Painter {
 			// an earlier page than its contents.
 			guard blockIntersectsSlice(top: block.y, height: block.height + block.overflowBelow) else { return }
 			if block.image != nil, !boxOverlapsSlice(top: block.y, height: block.height) { return }
+			let deferred = block.style.display == .table
+			if deferred { deferredContentDepth += 1 }
+			defer { if deferred { deferredContentDepth -= 1 } }
+			let savedOwner = contentOwner
+			contentOwner = deferredContentDepth > 0 ? nil : semanticTree?.owners[ObjectIdentifier(block)]
+			defer { contentOwner = savedOwner; finishMarking() }
 			paintBackground(block)
 			paintBorders(block)
 			if let image = block.image {
@@ -206,6 +217,7 @@ public final class Painter {
 	private func paintInlineControl(_ control: TextFragment.InlineControl, fragment: TextFragment) {
 		switch control {
 		case .checkbox(let isChecked, let size, let leadingMargin):
+			finishMarking()
 			let x = fragment.x + leadingMargin
 			let lineHeight = fragment.style.resolvedLineHeight()
 			let top = fragment.y + max(0, (lineHeight - size) / 2)
@@ -241,6 +253,7 @@ public final class Painter {
 			let radius = fragment.style.usedBorderRadius(width: metrics.borderWidth, height: metrics.borderHeight)
 			paintBackground(fragment.style.backgroundColor, x: borderX, top: borderTop,
 			                width: metrics.borderWidth, height: metrics.borderHeight, radius: radius)
+			finishMarking()
 			let clip = radius > 0
 				? RoundedBox(x: borderX, top: borderTop, width: metrics.borderWidth, height: metrics.borderHeight, radius: radius)
 				: nil
@@ -275,8 +288,10 @@ public final class Painter {
 
 	/// Fill a border box, given in column coordinates, with its background.
 	private func paintBackground(_ color: RGBA?, x: Double, top: Double, width: Double, height: Double,
-	                             radius: Double = 0) {
+	                             radius: Double = 0, artifact: String = "Background") {
 		guard let color, color.alpha > 0 else { return }
+		markArtifact(artifact)
+		defer { finishMarking() }
 		stream.pushState()
 		stream.setColorRGB(color.red, color.green, color.blue)
 		addPath(RoundedBox(x: x, top: top, width: width, height: height, radius: radius))
@@ -342,6 +357,8 @@ public final class Painter {
 	private func paintBorders(_ border: Edges<Double>, colors: Edges<RGBA>,
 	                          x: Double, top: Double, width: Double, height: Double, radius: Double = 0) {
 		guard border.top > 0 || border.right > 0 || border.bottom > 0 || border.left > 0 else { return }
+		markArtifact("Layout")
+		defer { finishMarking() }
 		// A rounded border of one width and colour is the ring between the
 		// border box and the padding box. (Uneven rounded borders keep square
 		// corners.)
@@ -384,6 +401,7 @@ public final class Painter {
 	// MARK: - Images
 
 	private func paintImage(_ box: BlockBox, image: DecodedImage) {
+		finishMarking()
 		let border = box.usedBorder
 		let style = box.style
 		let paddingLeft = style.padding.left.resolved(percentageBasis: 0) ?? 0
@@ -444,6 +462,7 @@ public final class Painter {
 	/// margin boxes, which restore the state saved in `init`.
 	func paintFootnotes(_ chunks: [(box: BlockBox, from: Double, to: Double)], ruleColor: RGBA) {
 		guard !chunks.isEmpty else { return }
+		finishMarking()
 		let own = geometry
 		defer { geometry = own }
 		let height = FootnoteSet.separatorHeight + chunks.reduce(0) { $0 + ($1.to - $1.from) }
@@ -461,7 +480,7 @@ public final class Painter {
 		}
 		let contentWidth = own.pageWidthPx - own.margins.horizontal
 		place(columnTop: 0, sliceHeight: height, pageTop: areaTop)
-		paintBackground(ruleColor, x: own.margins.left, top: FootnoteSet.ruleOffset, width: contentWidth / 3, height: 1)
+		paintBackground(ruleColor, x: own.margins.left, top: FootnoteSet.ruleOffset, width: contentWidth / 3, height: 1, artifact: "Layout")
 		var pageTop = areaTop + FootnoteSet.separatorHeight
 		for chunk in chunks {
 			place(columnTop: chunk.from, sliceHeight: chunk.to - chunk.from, pageTop: pageTop)
@@ -481,6 +500,7 @@ public final class Painter {
 	/// fixed page-margin strip, not on the scrolling column.
 	func paintMarginBoxes(_ boxes: [ResolvedMarginBox]) {
 		guard !boxes.isEmpty else { return }
+		finishMarking()
 		// Restore the state saved in `init`, before the content-slice clip.
 		stream.popState()
 		let contentWidth = geometry.pageWidthPx - geometry.margins.horizontal
@@ -535,6 +555,7 @@ public final class Painter {
 			let stripTop = box.area.isTop ? 0 : geometry.pageHeightPx - stripHeight
 			let baselineY = stripTop + (stripHeight + ascent - descent) / 2
 
+			markArtifact("Pagination", top: box.area.isTop)
 			stream.beginText()
 			stream.setColorRGB(box.style.color.red, box.style.color.green, box.style.color.blue)
 			stream.moveTextTo(x, geometry.pageHeightPx - baselineY)
@@ -549,6 +570,7 @@ public final class Painter {
 				}
 			}
 			stream.endText()
+			finishMarking()
 		}
 	}
 
@@ -561,6 +583,9 @@ public final class Painter {
 		let color = fragment.style.color
 		// Fully transparent text is laid out but not seen.
 		guard color.alpha > 0 else { return }
+		let owner = fragment.markerOwner.flatMap { semanticTree?.labels[$0] ?? semanticTree?.owners[$0] } ?? fragment.sourceBox.flatMap { semanticTree?.owners[$0] } ?? contentOwner
+		let source = fragment.markerOwner ?? fragment.sourceBox
+		markContent(deferredContentDepth > 0 ? nil : owner, order: source.flatMap { semanticTree?.positions[$0] } ?? 0)
 
 		let letterSpacing = fragment.style.letterSpacing
 		stream.beginText()
@@ -643,6 +668,8 @@ public final class Painter {
 
 	private func paintDecoration(_ kind: DecorationKind, style: ComputedStyle,
 	                             x: Double, width: Double, baseline: Double) {
+		markArtifact("Layout")
+		defer { finishMarking() }
 		let size = style.fontSize
 		let thickness = max(0.5, size / 16)
 		let color = style.color
