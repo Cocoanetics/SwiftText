@@ -115,7 +115,8 @@ struct RenderPDFTests {
 		// the entire document's draw operators into every page's content stream
 		// (relying on the clip to hide them), so this marker appeared once per
 		// page and output size grew quadratically. Render uncompressed so base-14
-		// text stays a literal `(…)` string a raw byte scan can count.
+		// text stays a literal `(…)` string a raw byte scan can count. (The word
+		// stands in the file once more, as replacement text with its space.)
 		var html = "<body><p>UNIQUEMARKERWORD sits at the very top.</p>"
 		for index in 0 ..< 400 {
 			html += "<p>Filler paragraph number \(index) to force pagination across many pages.</p>"
@@ -127,7 +128,7 @@ struct RenderPDFTests {
 		#expect(try #require(PDFDocument(data: data)).pageCount > 5)
 		#endif
 
-		let needle = Array("UNIQUEMARKERWORD".utf8)
+		let needle = Array("(UNIQUEMARKERWORD) Tj".utf8)
 		let haystack = [UInt8](data)
 		var count = 0
 		if needle.count <= haystack.count {
@@ -294,7 +295,8 @@ struct RenderPDFTests {
 		#expect(warnings[0].contains("missing.png"))
 		#expect(pdf.range(of: Data("0.9 0.9 0.9 rg".utf8)) != nil)
 		#if canImport(PDFKit)
-		#expect(try #require(PDFDocument(data: pdf)).string?.contains("Before\nAfter") == true)
+		// PDFKit reads a tagged document by its structure, where the image stands between the paragraphs.
+		#expect(try #require(PDFDocument(data: pdf)).string?.contains("Before\n\u{FFFC}\nAfter") == true)
 		#endif
 	}
 
