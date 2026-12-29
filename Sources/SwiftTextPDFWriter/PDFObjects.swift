@@ -157,6 +157,11 @@ public final class PDFString: PDFObject {
 		var result = Data([0x28]) // (
 		result.reserveCapacity(bytes.count + 2)
 		for byte in bytes {
+			// A raw line end inside a literal reads as a line feed, whatever it was.
+			if byte == 0x0A || byte == 0x0D {
+				result.append(contentsOf: (byte == 0x0A ? "\\n" : "\\r").utf8)
+				continue
+			}
 			if byte == 0x5C || byte == 0x28 || byte == 0x29 { // \ ( )
 				result.append(0x5C)
 			}
