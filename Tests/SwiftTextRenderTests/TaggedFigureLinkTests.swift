@@ -63,6 +63,29 @@ import Testing
 		try validateAnnotations(pdf)
 	}
 
+	@Test(arguments: [nil, "", "fr"] as [String?])
+	func splitLinkPreservesAnchorLanguage(_ language: String?) async throws {
+		let attribute = language.map { " lang='\($0)'" } ?? ""
+		let pdf = try await render("""
+		<a href='https://example.com'\(attribute)><div lang='de'>Deutsch</div><div>English</div></a>
+		""")
+		try pdf.validate()
+		#expect(pdf.elements("Link").count == 1)
+		let link = try #require(pdf.elements("Link").first)
+		if let language {
+			#expect(link.1.contains("/Lang (\(language))"))
+		} else {
+			#expect(!link.1.contains("/Lang"))
+		}
+		let paragraphs = pdf.children(of: link.1).compactMap { pdf.objects[$0] }.filter { $0.contains("/S /P/") }
+		#expect(paragraphs.count == 2)
+		let german = try #require(paragraphs.first)
+		let english = try #require(paragraphs.last)
+		#expect(german.contains("/Lang (de)"))
+		#expect(!english.contains("/Lang"))
+		try validateAnnotations(pdf)
+	}
+
 	@Test func taggingPreservesPaintedContent() async throws {
 		let html = """
 		<p>Before <a href='https://example.com' lang='de'>Ein <b>Link</b>

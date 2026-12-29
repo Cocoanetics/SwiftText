@@ -35,8 +35,13 @@ final class SemanticTree {
 		visit(box, parent: root)
 	}
 
-	private func append(_ tag: String, box: Box, to parent: Node, language: String? = nil) -> Node {
-		let node = Node(tag, language: language ?? box.style.language ?? parent.language)
+	private func append(_ tag: String, box: Box, to parent: Node) -> Node {
+		append(tag, to: parent, language: box.style.language ?? parent.language)
+	}
+
+	/// An explicit language context may be nil; never infer it from a split descendant.
+	private func append(_ tag: String, to parent: Node, language: String?) -> Node {
+		let node = Node(tag, language: language)
 		node.order = nextPosition
 		nextPosition += 1
 		parent.children.append(node)
@@ -61,7 +66,7 @@ final class SemanticTree {
 					if link !== inheritedLink { owner = link }
 					activeLink = link
 				} else {
-					owner = append("Link", box: box, to: parent, language: element.computedStyle.language ?? parent.language)
+					owner = append("Link", to: parent, language: element.computedStyle.language ?? parent.language)
 					links[key] = owner
 					activeLink = owner
 				}
