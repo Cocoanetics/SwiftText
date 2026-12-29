@@ -20,6 +20,7 @@ public enum BaseDirection: Sendable {
 }
 
 public struct RenderOptions {
+	var emitsStructure = true
 	/// Page width in CSS pixels (default ≈ US Letter, 816px = 8.5in @96dpi).
 	public var pageWidthPx: Double
 	/// Page height in CSS pixels. `nil` produces a single auto-height page;
@@ -196,6 +197,7 @@ public enum HTMLRenderer {
 		                                         warningHandler: reportWarning) as? BlockBox else { throw RenderError.noRootBox }
 
 		var footnotes = notesAtFoot ? FootnoteSet.extract(from: rootBox, baseURL: baseURL) : FootnoteSet(notes: [])
+		let semantics = options.emitsStructure ? SemanticTree(box: rootBox, language: language) : nil
 		let engine = LayoutEngine(fonts: fonts)
 		let margin = options.pageMargins.left
 		let contentWidth = max(0, options.pageWidthPx - options.pageMargins.horizontal)
@@ -282,6 +284,7 @@ public enum HTMLRenderer {
 		PDFRenderMetadata.apply(to: pdf, date: options.metadataDate, title: title, authors: authors, language: language)
 		let fontBuilder = FontResourceBuilder(pdf: pdf, compress: options.compressStreams)
 		var pageObjects: [PDFDictionary] = []
+		var markedPages: [(PDFDictionary, [SemanticTree.Node])] = []
 		var warnedMarginBoxOmission = false
 		for run in runs {
 			ensureLayout(for: run)
@@ -297,6 +300,7 @@ public enum HTMLRenderer {
 				                            contentOffsetPx: slice.repeatedHeader?.reservedHeight ?? 0, offsetXPx: shift)
 				let painter = Painter(geometry: geometry, fonts: fonts, builder: fontBuilder, compress: options.compressStreams,
 				                      internalAnchors: anchorNames, baseURL: baseURL)
+				painter.semanticTree = semantics
 				// A blank page inserted to put the next block on the right side of the
 				// spread is counted but carries nothing: no content, no running head,
 				// no page number.
@@ -318,6 +322,7 @@ public enum HTMLRenderer {
 						warnedMarginBoxOmission = true
 					}
 				}
+				painter.finishMarking()
 				pdf.addObject(painter.stream)
 				let page = PDFDictionary([
 					("Type", "/Page"),
@@ -338,8 +343,10 @@ public enum HTMLRenderer {
 				}
 				pdf.addPage(page)
 				pageObjects.append(page)
+				markedPages.append((page, painter.markedOwners))
 			}
 		}
+		semantics?.materialize(in: pdf, pages: markedPages)
 		// Build the shared font objects now that every page's glyph use is known.
 		fontBuilder.finalize()
 

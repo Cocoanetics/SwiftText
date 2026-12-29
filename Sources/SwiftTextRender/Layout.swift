@@ -160,9 +160,10 @@ public final class LayoutEngine {
 			let markerX = box.style.direction == .rtl
 				? contentX + contentWidth + gap        // right of the content box
 				: contentX - markerWidth - gap          // left of the content box
-			let fragment = TextFragment(text: marker, style: box.style,
+			var fragment = TextFragment(text: marker, style: box.style,
 			                            x: markerX, y: line.y,
 			                            width: markerWidth, baseline: line.y + line.baseline)
+			fragment.markerOwner = ObjectIdentifier(box)
 			line.fragments.insert(fragment, at: 0)
 		}
 
