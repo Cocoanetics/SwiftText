@@ -251,9 +251,12 @@ final class SemanticTree {
 	// MARK: - Notes
 
 	/// Move the notes set at the foot of the page to where they are read: right
-	/// after their first reference. A note another note refers to goes inside
-	/// that one, as `FootnoteSet` places it with that one on the page. A note no
-	/// text reaches keeps its place in the source.
+	/// after their first reference on the page. Call it once everything is
+	/// painted: a reference layout leaves out, such as one in a table caption, has
+	/// no annotation, and the note belongs with one a reader finds. A note another
+	/// note refers to goes inside that one, as `FootnoteSet` places it with that
+	/// one on the page. A note no painted text reaches keeps its place in the
+	/// source.
 	func placeNotes(_ footnotes: FootnoteSet) {
 		var pending: [String: Node] = [:]
 		for note in footnotes.notes {
@@ -272,12 +275,13 @@ final class SemanticTree {
 			pending[note.id] = node
 		}
 		let notes = Set(pending.values.map(ObjectIdentifier.init))
+		let paintedLinks = Set(annotations.map { ObjectIdentifier($0.node) })
 
 		/// The first reference in `node` to a note still to be placed, with its parent.
 		func placeReferences(in node: Node) {
 			for child in node.children where !notes.contains(ObjectIdentifier(child)) {
 				placeReferences(in: child)
-				guard child.tag == "Link", let href = child.href,
+				guard paintedLinks.contains(ObjectIdentifier(child)), let href = child.href,
 				      let id = FootnoteSet.noteID(inHref: href, baseURL: footnotes.baseURL),
 				      let note = pending.removeValue(forKey: id) else { continue }
 				move(note, to: node, after: child)

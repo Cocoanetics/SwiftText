@@ -199,7 +199,6 @@ public enum HTMLRenderer {
 		// The structure covers the whole document, so it comes before the notes are lifted out of it.
 		let semantics = options.emitsStructure ? SemanticTree(box: rootBox, language: language) : nil
 		var footnotes = notesAtFoot ? FootnoteSet.extract(from: rootBox, baseURL: baseURL) : FootnoteSet(notes: [])
-		semantics?.placeNotes(footnotes)
 		let engine = LayoutEngine(fonts: fonts)
 		let margin = options.pageMargins.left
 		let contentWidth = max(0, options.pageWidthPx - options.pageMargins.horizontal)
@@ -353,6 +352,7 @@ public enum HTMLRenderer {
 				markedPages.append((page, painter.markedOwners))
 			}
 		}
+		semantics?.placeNotes(footnotes)
 		semantics?.materialize(in: pdf, pages: markedPages, isCovered: isFullyMarked)
 		// Build the shared font objects now that every page's glyph use is known.
 		fontBuilder.finalize()

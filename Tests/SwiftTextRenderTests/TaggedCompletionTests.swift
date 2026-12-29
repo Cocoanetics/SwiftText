@@ -184,6 +184,20 @@ import SwiftTextPDFWriter
 		#expect(try pdf.outline(of: try #require(pdf.elements("Document").first).0) == ["<P>A", "<Note>note", "<P>B"])
 	}
 
+	/// The first callout may be in content that is not painted: a caption, which
+	/// table layout leaves out, or transparent text.
+	@Test(arguments: [
+		"<table><caption>Data<a href='#fn-1'>1</a></caption><tr><td>Cell</td></tr></table>",
+		"<table><tr><td>Cell</td></tr></table><p style='color:transparent'>x<a href='#fn-1' style='color:transparent'>1</a></p>"
+	])
+	func noteFollowsPaintedCallout(_ unpainted: String) async throws {
+		let pdf = try await render(unpainted + "<p>Body<a href='#fn-1'>1</a> text</p>" + note("1", "note"))
+		#expect(pdf.elements("Caption").isEmpty)
+		#expect(pdf.elements("Link").count == 1)
+		#expect(try pdf.outline(of: try #require(pdf.elements("Document").first).0) == ["<Table>Cell", "<P>Body1note text"])
+		#expect(try outlines(pdf, "P").first == ["Body", "<Link>1", "<Note>note", " text"])
+	}
+
 	@Test func listItemDefinitionTakesAListAlong() async throws {
 		let pdf = try await render("<p>A<a href='#fn-1'>1</a>B</p><ol><li class='footnote-definition' id='fn-1'>note</li><li>rest</li></ol>")
 		#expect(try outlines(pdf, "P").first == ["A", "<Link>1", "<Note>1.note", "B"])
