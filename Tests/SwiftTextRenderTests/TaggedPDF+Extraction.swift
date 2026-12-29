@@ -178,7 +178,7 @@ enum FixtureFont {
 			("cmap", cmap),
 			("glyf", [UInt8](repeating: 0, count: 10 * count)),
 			("head", head), ("hhea", hhea),
-			("hmtx", words([Int](repeating: 0, count: count * 2).enumerated().map { $0.offset % 2 == 0 ? 500 : 0 })),
+			("hmtx", words((0 ..< count).flatMap { _ in [500, 0] })),
 			("loca", longs((0 ... count).map { $0 * 10 })),
 			("maxp", u32(0x00010000) + u16(count))
 		]

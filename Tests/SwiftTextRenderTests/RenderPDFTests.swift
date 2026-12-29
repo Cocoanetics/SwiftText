@@ -115,8 +115,7 @@ struct RenderPDFTests {
 		// the entire document's draw operators into every page's content stream
 		// (relying on the clip to hide them), so this marker appeared once per
 		// page and output size grew quadratically. Render uncompressed so base-14
-		// text stays a literal `(…)` string a raw byte scan can count. (The word
-		// stands in the file once more, as replacement text with its space.)
+		// text stays a literal `(…) Tj` a raw byte scan can count, unlike its `/ActualText`.
 		var html = "<body><p>UNIQUEMARKERWORD sits at the very top.</p>"
 		for index in 0 ..< 400 {
 			html += "<p>Filler paragraph number \(index) to force pagination across many pages.</p>"
