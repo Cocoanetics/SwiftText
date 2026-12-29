@@ -29,6 +29,34 @@ struct PDFStructureTests {
 		return page
 	}
 
+	@Test("Annotation and page parent-tree keys share a collision-free namespace")
+	func annotationParents() throws {
+		let pdf = PDF()
+		let first = page(pdf, content: PDFStream())
+		let second = page(pdf, content: PDFStream())
+		let link = pdf.addStructureElement("Link")
+		let annotation = PDFDictionary([("Type", "/Annot"), ("Subtype", "/Link")])
+		pdf.addObject(annotation)
+		#expect(pdf.addMarkedContent(to: link, on: first) == 0)
+		pdf.addAnnotation(annotation, to: link, on: first)
+		#expect(pdf.addMarkedContent(to: link, on: second) == 0)
+		#expect(pdf.addMarkedContent(to: link, on: first) == 1)
+		let bytes = pdf.write()
+		let file = text(bytes)
+		let firstBody = try body(first, in: bytes)
+		let secondBody = try body(second, in: bytes)
+		let annotationBody = try body(annotation, in: bytes)
+		let linkBody = try body(link.dictionary, in: bytes)
+		#expect(firstBody.contains("/StructParents 0"))
+		#expect(annotationBody.contains("/StructParent 1"))
+		#expect(secondBody.contains("/StructParents 2"))
+		let ref = text(link.dictionary.reference)
+		#expect(file.contains("/Nums [0 [\(ref) \(ref)] 1 \(ref) 2 [\(ref)]]"))
+		#expect(file.contains("/ParentTreeNextKey 3"))
+		#expect(linkBody.contains("<</Type /OBJR/Pg \(text(first.reference))/Obj \(text(annotation.reference))>>"))
+		#expect(!file.contains("/MarkInfo"))
+	}
+
 	@Test("Two-page structure preserves hierarchy, reading order and page-local MCIDs")
 	func twoPageStructure() throws {
 		let pdf = PDF()

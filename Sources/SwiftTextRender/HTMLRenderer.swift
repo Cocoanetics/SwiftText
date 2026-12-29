@@ -343,6 +343,9 @@ public enum HTMLRenderer {
 				}
 				pdf.addPage(page)
 				pageObjects.append(page)
+				for (annotation, node) in painter.structuredAnnotations {
+					semantics?.annotations.append((page, annotation, node))
+				}
 				markedPages.append((page, painter.markedOwners))
 			}
 		}
