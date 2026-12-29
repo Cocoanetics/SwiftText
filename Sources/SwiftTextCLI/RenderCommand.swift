@@ -655,6 +655,8 @@ struct Render: AsyncParsableCommand {
 				throw ValidationError("Cannot use --font \(font): \(error.localizedDescription)")
 			}
 		}
+		// Defaults match generated areas but have lower priority than author CSS.
+		options.pageMarginBoxDefaults = SwiftPageFurniture.defaultsCSS(pageNumbers: pageNumbers, heads: runningHeads, mirrored: mirroredHeads)
 		let furniture = mirroredHeads || numberFromChapter
 			? SwiftPageFurniture.bookCSS(mirrored: mirroredHeads, numbers: pageNumbers, heads: runningHeads)
 			: SwiftPageFurniture.css(pageNumbers: pageNumbers, heads: runningHeads, hasTitlePage: titlePage)

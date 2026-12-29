@@ -59,6 +59,8 @@ public struct RenderOptions {
 	/// Running strings for margin boxes: `content: string(name)` shows the
 	/// entry at the page's index (the last entry past the end), e.g. the current chapter.
 	public var pageStrings: [String: [String]] = [:]
+	/// CLI-generated margin-box defaults, cascaded before all author rules.
+	package var pageMarginBoxDefaults: String?
 	/// A floor for the page margin, in CSS pixels, applied after `@page` rules,
 	/// so margin-box content has a strip to sit in.
 	public var minimumPageMarginPx: Double = 0
@@ -167,6 +169,7 @@ public enum HTMLRenderer {
 		let resolver = StyleResolver(authorStyleSheets: documentSheets + css)
 		options.pageMargins = options.pageMargins.floored(at: options.minimumPageMarginPx)
 		let pageRules = parsePageRules(documentSheets + css)
+		let pageDefaults = parsePageRules(options.pageMarginBoxDefaults.map { [$0] } ?? [])
 		registerFontFaces(documentSheets, baseURL: baseURL, readsFiles: options.allowsLocalFiles, in: fonts, warn: reportWarning)
 		registerFontFaces(css, baseURL: baseURL, readsFiles: true, in: fonts, warn: reportWarning)
 
@@ -308,7 +311,7 @@ public enum HTMLRenderer {
 				if !pageRules.isEmpty, !slice.isBlank {
 					let marginBoxes = resolveMarginBoxes(pageRules, pageIndex: pageIndex, totalPages: totalPages,
 					                                     rootStyle: rootBox.style, rootFontSize: rootBox.style.fontSize,
-					                                     pageName: run.name, strings: options.pageStrings)
+					                                     pageName: run.name, strings: options.pageStrings, defaults: pageDefaults)
 					painter.paintMarginBoxes(marginBoxes)
 					if painter.omittedMarginBoxes && !warnedMarginBoxOmission {
 						reportWarning("Headers or footers were omitted because the page margins are too small for their font height. Increase the @page top/bottom margins or reduce the margin-box font size.")

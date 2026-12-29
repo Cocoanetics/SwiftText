@@ -72,6 +72,22 @@ struct HeadingEntry: Equatable {
 /// Page numbers and running heads for the swift engine, as `@page` margin boxes.
 enum SwiftPageFurniture {
 
+	/// Typography defaults for generated areas, below author declarations.
+	/// Mirrored furniture uses only the outside boxes on each page side.
+	static func defaultsCSS(pageNumbers: Bool, heads: Bool, mirrored: Bool) -> String? {
+		guard pageNumbers || heads else { return nil }
+		func rule(_ selector: String, _ areas: [String]) -> String {
+			"@page \(selector){ " + areas.map { "@\($0) { font-size: 9pt; color: #555; }" }.joined(separator: " ") + " }\n"
+		}
+		if mirrored {
+			let left = (pageNumbers ? ["bottom-left"] : []) + (heads ? ["top-left"] : [])
+			let right = (pageNumbers ? ["bottom-right"] : []) + (heads ? ["top-right"] : [])
+			return rule(":left ", left) + rule(":right ", right)
+		}
+		let areas = (pageNumbers ? ["bottom-center"] : []) + (heads ? ["top-left", "top-right"] : [])
+		return rule("", areas)
+	}
+
 	/// The stylesheet drawing the footer number and/or the header (book title left,
 	/// current chapter right, from `headStrings`). The title page, when there is one, gets neither.
 	static func css(pageNumbers: Bool, heads: Bool, hasTitlePage: Bool) -> String? {
@@ -82,8 +98,7 @@ enum SwiftPageFurniture {
 			boxes.append(("top-right", "string(chapter)"))
 		}
 		guard !boxes.isEmpty else { return nil }
-		let style = "font-size: 9pt; color: #555;"
-		var css = "@page { " + boxes.map { "@\($0.area) { content: \($0.content); \(style) }" }.joined(separator: " ") + " }\n"
+		var css = "@page { " + boxes.map { "@\($0.area) { content: \($0.content); }" }.joined(separator: " ") + " }\n"
 		if hasTitlePage {
 			css += "@page :first { " + boxes.map { "@\($0.area) { content: none; }" }.joined(separator: " ") + " }\n"
 		}
@@ -125,8 +140,7 @@ enum SwiftPageFurniture {
 	/// `bookStrings`, so a page with nothing to show (a chapter opener, the front matter) draws no box.
 	static func bookCSS(mirrored: Bool, numbers: Bool, heads: Bool) -> String? {
 		guard numbers || heads else { return nil }
-		let style = "font-size: 9pt; color: #555;"
-		func box(_ area: String, _ content: String) -> String { "@\(area) { content: \(content); \(style) }" }
+		func box(_ area: String, _ content: String) -> String { "@\(area) { content: \(content); }" }
 		if !mirrored {
 			var boxes: [String] = []
 			if numbers { boxes.append(box("bottom-center", "string(pnum)")) }
