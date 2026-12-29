@@ -31,6 +31,7 @@ public final class PDF {
 	private var registeredPages: [PDFDictionary] = []
 	private var structuredPages: [(page: PDFDictionary, parents: PDFArray)] = []
 
+	private var nextParentKey = 0
 	private var currentPosition = 0
 	/// Byte offset of the cross-reference table after ``write(version:identifier:)``.
 	public private(set) var xrefPosition = 0
@@ -114,13 +115,14 @@ public final class PDF {
 		if let entry = structuredPages.first(where: { $0.page === page }) {
 			parents = entry.parents
 		} else {
-			let key = structuredPages.count
+			let key = nextParentKey
+			nextParentKey += 1
 			parents = PDFArray()
 			page["StructParents"] = key
 			structuredPages.append((page, parents))
 			parentTreeNumbers.elements.append(key)
 			parentTreeNumbers.elements.append(parents)
-			structureRoot?["ParentTreeNextKey"] = key + 1
+			structureRoot?["ParentTreeNextKey"] = nextParentKey
 		}
 		let mcid = parents.elements.count
 		parents.elements.append(element.dictionary.reference)
@@ -128,6 +130,23 @@ public final class PDF {
 			("Type", "/MCR"), ("Pg", page.reference), ("MCID", mcid)
 		]))
 		return mcid
+	}
+
+	/// Associate an already registered annotation with its logical structure element.
+	/// Its parent-tree entry is a single reference (unlike a page's MCID array).
+	public func addAnnotation(_ annotation: PDFDictionary, to element: PDFStructureElement, on page: PDFDictionary) {
+		precondition(element.document === self, "Structure element belongs to another document")
+		precondition(registeredPages.contains { $0 === page }, "Add the page to this document first")
+		precondition(objects.contains { $0 === annotation }, "Add the annotation to this document first")
+		let key = nextParentKey
+		nextParentKey += 1
+		annotation["StructParent"] = key
+		parentTreeNumbers.elements.append(key)
+		parentTreeNumbers.elements.append(element.dictionary.reference)
+		structureRoot?["ParentTreeNextKey"] = nextParentKey
+		element.kids.elements.append(PDFDictionary([
+			("Type", "/OBJR"), ("Pg", page.reference), ("Obj", annotation.reference)
+		]))
 	}
 
 	/// The list of page references, one per page.
