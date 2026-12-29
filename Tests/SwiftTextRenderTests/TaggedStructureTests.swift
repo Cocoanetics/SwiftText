@@ -27,7 +27,8 @@ struct TaggedPDF {
 	let text: String
 	let objects: [Int: String]
 	init(_ data: Data) {
-		text = String(decoding: data, as: UTF8.self)
+		// One character per byte, so string operands keep their codes.
+		text = String(data: data, encoding: .isoLatin1) ?? ""
 		var result: [Int: String] = [:]
 		for match in Self.matches(#"(?s)(\d+) 0 obj\n(.*?)\nendobj"#, in: text) {
 			if let number = Int(match[1]) { result[number] = match[2] }
@@ -62,9 +63,14 @@ struct TaggedPDF {
 		guard let start = body.range(of: "/K ["), let end = body[start.upperBound...].firstIndex(of: "]") else { return [] }
 		return Self.refs(String(body[start.upperBound..<end]))
 	}
+	/// Whether the catalog declares the document tagged.
+	var isDeclaredTagged: Bool {
+		objects.values.contains { $0.contains("/Type /Catalog") && $0.contains("/MarkInfo <</Marked true>>") }
+	}
+	/// Checks the mappings between pages and structure, that everything painted
+	/// is marked, and that the document says so.
 	func validate() throws {
-		#expect(!text.contains("/MarkInfo"))
-		#expect(!text.contains("/Marked"))
+		#expect(isDeclaredTagged)
 		let catalog = try #require(objects.values.first { $0.contains("/Type /Catalog") })
 		let rootID = try reference("StructTreeRoot", in: catalog)
 		let root = try #require(objects[rootID])
@@ -77,19 +83,24 @@ struct TaggedPDF {
 			let stream = streams[index]
 			let mcids = Self.matches(#"/MCID (\d+)"#, in: stream).compactMap { Int($0[1]) }
 			#expect(mcids == Array(0..<mcids.count))
-			var marked = false
+			// Whether each open sequence claims its content; an ActualText span does not.
+			var scopes: [Bool] = []
 			var textOpen = false
 			for line in stream.components(separatedBy: "\n") {
 				if line.hasSuffix("BDC") {
-					#expect(!marked && !textOpen)
-					marked = true
+					let claims = line.hasPrefix("/Artifact ") || line.contains("<</MCID ")
+					#expect(!textOpen && scopes.contains(true) != claims)
+					scopes.append(claims)
 				} else if line == "EMC" {
-					#expect(marked && !textOpen)
-					marked = false
+					#expect(!scopes.isEmpty && !textOpen)
+					_ = scopes.popLast()
 				} else if line == "BT" { textOpen = true
-				} else if line == "ET" { textOpen = false }
+				} else if line == "ET" { textOpen = false
+				} else if [" Tj", " TJ", " Do", " sh"].contains(where: line.hasSuffix) || ["f", "f*", "S", "B", "B*"].contains(line) {
+					#expect(scopes.contains(true), "unmarked: \(line)")
+				}
 			}
-			#expect(!marked && !textOpen)
+			#expect(scopes.isEmpty && !textOpen)
 			guard !mcids.isEmpty else { continue }
 			let keyMatch = try #require(Self.matches(#"/StructParents (\d+)"#, in: page.1).first)
 			let entry = try #require(Self.matches(#"(?:\[| )"# + keyMatch[1] + #" \[([^\]]*)\]"#, in: parents).first)

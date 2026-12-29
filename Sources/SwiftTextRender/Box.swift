@@ -189,6 +189,14 @@ public struct TextFragment {
 	}
 
 	public var text: String
+	/// The source text this fragment stands for, in reading order: before Arabic
+	/// shaping and bidi reversal, with the collapsed space or line break that
+	/// separates it from its neighbour and without an added hyphen. Nil when it
+	/// is `text`.
+	var logicalText: String?
+	/// Where the fragment comes in its line's reading order. A list marker comes
+	/// before the text.
+	var logicalIndex = -1
 	public let style: ComputedStyle
 	public var x: Double
 	public var y: Double

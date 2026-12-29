@@ -78,6 +78,11 @@ struct PDFWriterTests {
 		#expect(String(decoding: data, as: UTF8.self) == "(a\\(b\\)c\\\\)")
 	}
 
+	@Test("Line ends in a literal string are escaped, so a reader keeps them apart")
+	func lineEndsInStringAreEscaped() {
+		#expect(PDFString("a\nb\rc").data == Data("(a\\nb\\rc)".utf8))
+	}
+
 	@Test("Non-ASCII strings use UTF-16BE hex with BOM")
 	func stringHex() {
 		let data = PDFString("é").data

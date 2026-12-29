@@ -82,8 +82,10 @@ public final class Painter {
 	var semanticTree: SemanticTree?
 	var marking = Marking.none
 	var markedOwners: [SemanticTree.Sequence] = []
-	private var contentOwner: SemanticTree.Node?
-	private var deferredContentDepth = 0
+	/// Where the text marked last comes in reading order.
+	var lastMarkedPlace: SemanticTree.Place?
+	/// Whether a link was painted that no `Link` element claims.
+	private(set) var hasUnownedAnnotation = false
 	public let stream = PDFStream()
 	private var geometry: PageGeometry
 	private let fonts: FontBook
@@ -98,7 +100,7 @@ public final class Painter {
 	/// a `/GoTo`.
 	public private(set) var internalLinks: [(annotation: PDFDictionary, id: String)] = []
 	private var paintOffsetY = 0.0
-	private var paintingRepeatedHeader = false
+	private(set) var paintingRepeatedHeader = false
 
 	public init(geometry: PageGeometry, fonts: FontBook, builder: FontResourceBuilder, compress: Bool = true,
 	            internalAnchors: Set<String> = [], baseURL: URL? = nil) {
@@ -183,23 +185,19 @@ public final class Painter {
 			// an earlier page than its contents.
 			guard blockIntersectsSlice(top: block.y, height: block.height + block.overflowBelow) else { return }
 			if block.image != nil, !boxOverlapsSlice(top: block.y, height: block.height) { return }
-			let deferred = block.style.display == .table
-			if deferred { deferredContentDepth += 1 }
-			defer { if deferred { deferredContentDepth -= 1 } }
-			let savedOwner = contentOwner
-			contentOwner = deferredContentDepth > 0 ? nil : semanticTree?.owners[ObjectIdentifier(block)]
-			defer { contentOwner = savedOwner; finishMarking() }
+			defer { finishMarking() }
 			paintBackground(block)
 			paintBorders(block)
 			if let image = block.image {
 				paintImage(block, image: image)
 			} else if block.establishesInlineContext {
 				for line in block.lines where lineOnThisPage(line.y) {
+					let ordinal = semanticTree?.reserveOrdinals(for: line) ?? 0
 					for fragment in line.fragments {
 						if let control = fragment.inlineControl {
-							paintInlineControl(control, fragment: fragment)
+							paintInlineControl(control, fragment: fragment, ordinal: ordinal + fragment.logicalIndex)
 						} else {
-							paintText(fragment)
+							paintText(fragment, ordinal: ordinal + fragment.logicalIndex)
 						}
 					}
 					paintDecorations(in: line.fragments)
@@ -215,57 +213,66 @@ public final class Painter {
 
 	// MARK: - Inline controls
 
-	private func paintInlineControl(_ control: TextFragment.InlineControl, fragment: TextFragment) {
+	private func paintInlineControl(_ control: TextFragment.InlineControl, fragment: TextFragment, ordinal: Int) {
 		switch control {
 		case .checkbox(let isChecked, let size, let leadingMargin):
-			finishMarking()
-			let x = fragment.x + leadingMargin
-			let lineHeight = fragment.style.resolvedLineHeight()
-			let top = fragment.y + max(0, (lineHeight - size) / 2)
-			let bottom = geometry.pageHeightPx - pageY(top) - size
-			let color = fragment.style.color
-			let outlineWidth = max(1, size / 16)
-
-			stream.pushState()
-			stream.setColorRGB(color.red, color.green, color.blue, stroke: true)
-			stream.setLineWidth(outlineWidth)
-			let inset = outlineWidth / 2
-			stream.rectangle(x + inset, bottom + inset, size - outlineWidth, size - outlineWidth)
-			stream.stroke()
-
-			if isChecked {
-				stream.setLineWidth(max(1.5, size / 9))
-				stream.setLineCap(1)
-				stream.setLineJoin(1)
-				stream.moveTo(x + size * 0.20, bottom + size * 0.52)
-				stream.lineTo(x + size * 0.42, bottom + size * 0.28)
-				stream.lineTo(x + size * 0.82, bottom + size * 0.74)
-				stream.stroke()
+			markContent(fragment.sourceBox.flatMap { semanticTree?.owners[$0] }, source: fragment.sourceBox, ordinal: ordinal)
+			withActualText(fragment.logicalText) {
+				paintCheckbox(isChecked: isChecked, size: size, x: fragment.x + leadingMargin, fragment: fragment)
 			}
-			stream.popState()
 		case .block(let block, _, _):
 			atomicDepth += 1
 			paint(block)
 			atomicDepth -= 1
 		case .image(let image, let metrics, let top):
-			let marginTop = fragment.y + top
-			let borderX = fragment.x + metrics.borderX
-			let borderTop = marginTop + metrics.borderY
-			let radius = fragment.style.usedBorderRadius(width: metrics.borderWidth, height: metrics.borderHeight)
-			paintBackground(fragment.style.backgroundColor, x: borderX, top: borderTop,
-			                width: metrics.borderWidth, height: metrics.borderHeight, radius: radius)
-			markImage(source: fragment.sourceBox)
-			let clip = radius > 0
-				? RoundedBox(x: borderX, top: borderTop, width: metrics.borderWidth, height: metrics.borderHeight, radius: radius)
-				: nil
-			drawImage(image, x: fragment.x + metrics.contentX, top: marginTop + metrics.contentY,
-			          width: metrics.contentWidth, height: metrics.contentHeight, clippedTo: clip)
-			paintBorders(metrics.border, colors: fragment.style.borderColor, x: borderX, top: borderTop,
-			             width: metrics.borderWidth, height: metrics.borderHeight, radius: radius)
-			if let href = fragment.href {
-				addLinkAnnotation(x: fragment.x, width: metrics.width, top: marginTop,
-				                  bottom: marginTop + metrics.height, anchor: fragment.baseline, href: href, owner: fragment.sourceBox.flatMap { semanticTree?.linkOwners[$0] })
-			}
+			paintInlineImage(image, metrics: metrics, top: top, fragment: fragment)
+		}
+	}
+
+	private func paintCheckbox(isChecked: Bool, size: Double, x: Double, fragment: TextFragment) {
+		let lineHeight = fragment.style.resolvedLineHeight()
+		let top = fragment.y + max(0, (lineHeight - size) / 2)
+		let bottom = geometry.pageHeightPx - pageY(top) - size
+		let color = fragment.style.color
+		let outlineWidth = max(1, size / 16)
+
+		stream.pushState()
+		stream.setColorRGB(color.red, color.green, color.blue, stroke: true)
+		stream.setLineWidth(outlineWidth)
+		let inset = outlineWidth / 2
+		stream.rectangle(x + inset, bottom + inset, size - outlineWidth, size - outlineWidth)
+		stream.stroke()
+
+		if isChecked {
+			stream.setLineWidth(max(1.5, size / 9))
+			stream.setLineCap(1)
+			stream.setLineJoin(1)
+			stream.moveTo(x + size * 0.20, bottom + size * 0.52)
+			stream.lineTo(x + size * 0.42, bottom + size * 0.28)
+			stream.lineTo(x + size * 0.82, bottom + size * 0.74)
+			stream.stroke()
+		}
+		stream.popState()
+	}
+
+	private func paintInlineImage(_ image: DecodedImage, metrics: ReplacedBoxMetrics, top: Double, fragment: TextFragment) {
+		let marginTop = fragment.y + top
+		let borderX = fragment.x + metrics.borderX
+		let borderTop = marginTop + metrics.borderY
+		let radius = fragment.style.usedBorderRadius(width: metrics.borderWidth, height: metrics.borderHeight)
+		paintBackground(fragment.style.backgroundColor, x: borderX, top: borderTop,
+		                width: metrics.borderWidth, height: metrics.borderHeight, radius: radius)
+		markImage(source: fragment.sourceBox)
+		let clip = radius > 0
+			? RoundedBox(x: borderX, top: borderTop, width: metrics.borderWidth, height: metrics.borderHeight, radius: radius)
+			: nil
+		drawImage(image, x: fragment.x + metrics.contentX, top: marginTop + metrics.contentY,
+		          width: metrics.contentWidth, height: metrics.contentHeight, clippedTo: clip)
+		paintBorders(metrics.border, colors: fragment.style.borderColor, x: borderX, top: borderTop,
+		             width: metrics.borderWidth, height: metrics.borderHeight, radius: radius)
+		if let href = fragment.href {
+			addLinkAnnotation(x: fragment.x, width: metrics.width, top: marginTop,
+			                  bottom: marginTop + metrics.height, anchor: fragment.baseline, href: href, owner: fragment.sourceBox.flatMap { semanticTree?.linkOwners[$0] })
 		}
 	}
 
@@ -426,11 +433,7 @@ public final class Painter {
 
 	private func markImage(source: ObjectIdentifier?) {
 		let owner = source.flatMap { semanticTree?.owners[$0] }
-		if owner?.tag == "Figure", deferredContentDepth == 0, !paintingRepeatedHeader {
-			markContent(owner, order: source.flatMap { semanticTree?.positions[$0] } ?? 0)
-		} else {
-			finishMarking()
-		}
+		markContent(owner?.tag == "Figure" ? owner : nil, source: source)
 	}
 
 	/// Draw an image (or its placeholder) into a content box given in column
@@ -536,7 +539,7 @@ public final class Painter {
 			}
 			// Small capitals are drawn as runs of two sizes (see `smallCapsRuns`).
 			func runs(_ text: String) -> [(text: String, style: ComputedStyle)] {
-				LayoutEngine.smallCapsRuns(of: text, style: box.style)
+				LayoutEngine.smallCapsRuns(of: text, style: box.style).map { ($0.text, $0.style) }
 			}
 			func width(_ text: String) -> Double {
 				runs(text).reduce(0) { $0 + font.width(of: $1.text, size: $1.style.fontSize) }
@@ -576,7 +579,7 @@ public final class Painter {
 				case .standard:
 					stream.showRawString(encodeWinAnsi(run.text))
 				case .embedded(let embedded):
-					stream.showHexString(encodeGlyphs(run.text, font: embedded, fontKey: font.key))
+					stream.showHexString(encodeGlyphs(run.text, font: embedded, fontKey: font.key).bytes)
 				}
 			}
 			stream.endText()
@@ -586,17 +589,53 @@ public final class Painter {
 
 	// MARK: - Text
 
-	private func paintText(_ fragment: TextFragment) {
+	private func paintText(_ fragment: TextFragment, ordinal: Int) {
 		// Use the run's resolved font (set by fallback); else resolve from style.
 		let font = fragment.font ?? fonts.font(for: fragment.style)
 		let resource = builder.resourceName(for: font)
 		let color = fragment.style.color
 		// Fully transparent text is laid out but not seen.
 		guard color.alpha > 0 else { return }
-		let owner = fragment.markerOwner.flatMap { semanticTree?.labels[$0] ?? semanticTree?.owners[$0] } ?? fragment.sourceBox.flatMap { semanticTree?.owners[$0] } ?? contentOwner
 		let source = fragment.markerOwner ?? fragment.sourceBox
-		markContent(deferredContentDepth > 0 ? nil : owner, order: source.flatMap { semanticTree?.positions[$0] } ?? 0)
+		let label = fragment.markerOwner.flatMap { semanticTree?.labels[$0] }
+		markContent(label ?? source.flatMap { semanticTree?.owners[$0] }, source: source, ordinal: ordinal)
 
+		// A marker without a label of its own runs into the text it marks.
+		let text = fragment.markerOwner != nil && label == nil ? fragment.text + " " : fragment.logicalText ?? fragment.text
+		let (glyphs, readsAsDrawn) = encode(fragment.text, font: font)
+		withActualText(readsAsDrawn && Self.isSame(text, fragment.text) ? nil : text) {
+			show(glyphs, of: fragment, font: font, resource: resource)
+		}
+
+		if let href = fragment.href {
+			addLinkAnnotation(for: fragment, font: font, href: href)
+		}
+	}
+
+	/// Whether two strings hold the same scalars, where `==` takes canonically
+	/// equivalent ones for equal.
+	private static func isSame(_ lhs: String, _ rhs: String) -> Bool {
+		lhs.unicodeScalars.elementsEqual(rhs.unicodeScalars)
+	}
+
+	/// The string operand showing `text`, and whether a reader maps it back to
+	/// `text` through the font's encoding.
+	private func encode(_ text: String, font: Font) -> (bytes: Data, readsAsDrawn: Bool) {
+		switch font {
+		case .standard:
+			let bytes = encodeWinAnsi(text)
+			// A character CP1252 lacks was replaced, and WinAnsiEncoding reads the
+			// codes of a tab, a no-break space and a soft hyphen differently.
+			let isAmbiguous = bytes.contains { $0 < 0x20 || $0 == 0xA0 || $0 == 0xAD }
+			let read = String(data: bytes, encoding: .windowsCP1252) ?? ""
+			return (bytes, !isAmbiguous && Self.isSame(read, text))
+		case .embedded(let embedded):
+			return encodeGlyphs(text, font: embedded, fontKey: font.key)
+		}
+	}
+
+	private func show(_ glyphs: Data, of fragment: TextFragment, font: Font, resource: String) {
+		let color = fragment.style.color
 		let letterSpacing = fragment.style.letterSpacing
 		stream.beginText()
 		stream.setColorRGB(color.red, color.green, color.blue)
@@ -615,17 +654,13 @@ public final class Painter {
 		stream.moveTextTo(fragment.x, geometry.pageHeightPx - pageY(fragment.baseline))
 		switch font {
 		case .standard:
-			stream.showRawString(encodeWinAnsi(fragment.text))
-		case .embedded(let embedded):
-			stream.showHexString(encodeGlyphs(fragment.text, font: embedded, fontKey: font.key))
+			stream.showRawString(glyphs)
+		case .embedded:
+			stream.showHexString(glyphs)
 		}
 		if synthesizesBold { stream.setTextRendering(0) }
 		stream.endText()
 		if letterSpacing != 0 { stream.setCharacterSpacing(0) } // reset for following text
-
-		if let href = fragment.href {
-			addLinkAnnotation(for: fragment, font: font, href: href)
-		}
 	}
 
 	private enum DecorationKind {
@@ -701,16 +736,18 @@ public final class Painter {
 	}
 
 	/// Encode text as 2-byte glyph identifiers (Identity-H) and record the glyphs
-	/// so the embedded font's width array and ToUnicode map can be built.
-	private func encodeGlyphs(_ text: String, font: EmbeddedFont, fontKey: String) -> Data {
+	/// so the embedded font's width array and ToUnicode map can be built. Also
+	/// tells whether that map gives `text` back: scalars can share a glyph.
+	private func encodeGlyphs(_ text: String, font: EmbeddedFont, fontKey: String) -> (bytes: Data, readsAsDrawn: Bool) {
 		var bytes = Data()
+		var readsAsDrawn = true
 		for scalar in text.unicodeScalars {
 			let glyph = font.glyphID(for: scalar)
-			builder.recordGlyph(glyph, scalar: scalar, fontKey: fontKey)
+			if !builder.recordGlyph(glyph, scalar: scalar, fontKey: fontKey) { readsAsDrawn = false }
 			bytes.append(UInt8((glyph >> 8) & 0xFF))
 			bytes.append(UInt8(glyph & 0xFF))
 		}
-		return bytes
+		return (bytes, readsAsDrawn)
 	}
 
 	/// A `/Link` annotation covering a fragment, if it falls on this page slice.
@@ -741,7 +778,10 @@ public final class Painter {
 			("A", PDFDictionary([("S", "/URI"), ("URI", PDFString(href))]))
 		])
 		linkAnnotations.append(annotation)
-		if let owner, deferredContentDepth == 0, !paintingRepeatedHeader { structuredAnnotations.append((annotation, owner)) }
+		// The links in a repeated header are artifacts like the rest of it.
+		if !paintingRepeatedHeader {
+			if let owner { structuredAnnotations.append((annotation, owner)) } else { hasUnownedAnnotation = true }
+		}
 		if let fragment = FootnoteSet.fragment(ofHref: href, baseURL: baseURL) {
 			let id = internalAnchors.contains(fragment) ? fragment : fragment.removingPercentEncoding
 			if let id, internalAnchors.contains(id) { internalLinks.append((annotation, id)) }

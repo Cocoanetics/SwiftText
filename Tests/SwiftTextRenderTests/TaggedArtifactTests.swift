@@ -37,7 +37,7 @@ import Testing
 		#expect(pdf.elements("P").contains { TaggedPDF.matches("/MCID", in: $0.1).count > 1 })
 	}
 
-	@Test func deferredContentDoesNotInheritTag() async throws {
+	@Test func tablesAndNotesHaveSemanticOwners() async throws {
 		let html = """
 		<p>Before <img src="missing.png" width="20" height="20"><input type="checkbox">
 		<span style="display:inline-block">Atomic<table><tr><td>DeferredTable</td></tr></table>AfterTable</span> End</p>
@@ -48,17 +48,10 @@ import Testing
 		options.pageFootnotes = true
 		let pdf = TaggedPDF(try await HTMLRenderer.renderPDF(html: html, options: options))
 		try pdf.validate()
-		var tagged = false
-		var found = 0
-		for line in pdf.streams.joined(separator: "\n").components(separatedBy: "\n") {
-			if line.hasSuffix("BDC") { tagged = line.contains("/MCID") }
-			if line == "EMC" { tagged = false }
-			if ["DeferredTable", "TableOnly", "LiftedNote"].contains(where: { line.contains($0) }) {
-				#expect(!tagged)
-				found += 1
-			}
-		}
-		#expect(found == 3)
+		#expect(try pdf.elements("TD").map { try pdf.extractedText(of: $0.0) } == ["DeferredTable", "TableOnly"])
+		#expect(try pdf.elements("Note").map { try pdf.extractedText(of: $0.0) } == ["LiftedNote"])
+		let outer = try #require(pdf.elements("P").first)
+		#expect(try pdf.extractedText(of: outer.0) == "Before \u{2610} AtomicDeferredTableAfterTable End")
 	}
 }
 

@@ -50,15 +50,17 @@ public enum ArabicShaper {
 	///   glyph for a given scalar; forms it lacks are skipped so shaping degrades
 	///   gracefully to a less-connected form and ultimately the nominal letter.
 	public static func shape(_ word: String, hasForm: (Unicode.Scalar) -> Bool) -> String {
-		let shaped = shape(Array(word.unicodeScalars), hasForm: hasForm)
+		let shaped = shape(Array(word.unicodeScalars), hasForm: hasForm).map(\.scalar)
 		var view = String.UnicodeScalarView()
 		view.append(contentsOf: shaped)
 		return String(view)
 	}
 
 	/// Scalar-level shaping. Returns presentation-form scalars in logical order;
-	/// a lam-alef pair collapses to a single ligature scalar.
-	static func shape(_ scalars: [Unicode.Scalar], hasForm: (Unicode.Scalar) -> Bool) -> [Unicode.Scalar] {
+	/// a lam-alef pair collapses to a single ligature scalar. Each comes with the
+	/// range of `scalars` it stands for: the ranges follow one another and cover
+	/// the input, so a ligature takes in the harakat inside it, whose own are empty.
+	static func shape(_ scalars: [Unicode.Scalar], hasForm: (Unicode.Scalar) -> Bool) -> [(scalar: Unicode.Scalar, source: Range<Int>)] {
 		let types = scalars.map(joiningType)
 
 		// Nearest non-transparent neighbour in each direction (marks don't break
@@ -74,9 +76,10 @@ public enum ArabicShaper {
 			return nil
 		}
 
-		var out: [Unicode.Scalar] = []
+		var out: [(scalar: Unicode.Scalar, source: Range<Int>)] = []
 		out.reserveCapacity(scalars.count)
 		var consumed = Set<Int>() // indices folded into a preceding ligature
+		var sourceEnd = 0 // everything before this is accounted for by a glyph already out
 		var i = 0
 		while i < scalars.count {
 			if consumed.contains(i) { i += 1; continue }
@@ -87,7 +90,7 @@ public enum ArabicShaper {
 			// still influence the joining of letters around them via `joiningType`.
 			guard type == .dual || type == .right || type == .left,
 			      let forms = arabicPresentationForms[scalar.value] else {
-				out.append(scalar)
+				out.append((scalar, max(i, sourceEnd) ..< max(i + 1, sourceEnd)))
 				i += 1
 				continue
 			}
@@ -100,12 +103,15 @@ public enum ArabicShaper {
 			   let ligature = arabicLamAlef[scalars[nextIndex].value] {
 				let code = joinsPrev ? ligature.final : ligature.isolated
 				if let glyph = Unicode.Scalar(code), hasForm(glyph) {
-					out.append(glyph)
+					out.append((glyph, i ..< nextIndex + 1))
 					// Keep any harakat that sat between the lam and the alef.
 					if nextIndex > i + 1 {
-						for k in (i + 1)..<nextIndex where types[k] == .transparent { out.append(scalars[k]) }
+						for k in (i + 1)..<nextIndex where types[k] == .transparent {
+							out.append((scalars[k], nextIndex + 1 ..< nextIndex + 1))
+						}
 					}
 					consumed.insert(nextIndex)
+					sourceEnd = nextIndex + 1
 					i += 1
 					continue
 				}
@@ -115,7 +121,7 @@ public enum ArabicShaper {
 			let nextIndex = nextNonTransparent(i)
 			let joinsNext = canJoinNext(type) && (nextIndex.map { canJoinPrevious(types[$0]) } ?? false)
 
-			out.append(form(for: scalar, forms: forms, joinsPrevious: joinsPrev, joinsNext: joinsNext, hasForm: hasForm))
+			out.append((form(for: scalar, forms: forms, joinsPrevious: joinsPrev, joinsNext: joinsNext, hasForm: hasForm), i ..< i + 1))
 			i += 1
 		}
 		return out

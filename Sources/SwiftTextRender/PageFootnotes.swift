@@ -61,6 +61,11 @@ struct FootnoteSet {
 
 	// MARK: - Extraction
 
+	/// Whether a box is a note definition, going by its class.
+	static func isDefinition(_ box: Box) -> Bool {
+		(box.element?.attributeValue("class") ?? "").split(separator: " ").contains(Substring(definitionClass))
+	}
+
 	/// Remove the definitions that something references from the box tree. A
 	/// definition nothing references stays where it is.
 	static func extract(from root: BlockBox, baseURL: URL?) -> FootnoteSet {
@@ -89,7 +94,7 @@ struct FootnoteSet {
 			for child in block.children {
 				if let candidate = child as? BlockBox, let element = candidate.element,
 				   let id = element.attributeValue("id"), referenced.contains(id),
-				   (element.attributeValue("class") ?? "").split(separator: " ").contains(Substring(definitionClass)),
+				   isDefinition(candidate),
 				   !notes.contains(where: { $0.id == id }) {
 					notes.append(PageFootnote(id: id, box: candidate))
 				} else {
