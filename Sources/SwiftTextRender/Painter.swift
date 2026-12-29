@@ -81,9 +81,8 @@ public struct PageGeometry {
 public final class Painter {
 	var semanticTree: SemanticTree?
 	var marking = Marking.none
-	var markedOwners: [SemanticTree.Node] = []
+	var markedOwners: [SemanticTree.Sequence] = []
 	private var contentOwner: SemanticTree.Node?
-	private var flattenedOwner: SemanticTree.Node?
 	private var deferredContentDepth = 0
 	public let stream = PDFStream()
 	private var geometry: PageGeometry
@@ -187,7 +186,7 @@ public final class Painter {
 			if deferred { deferredContentDepth += 1 }
 			defer { if deferred { deferredContentDepth -= 1 } }
 			let savedOwner = contentOwner
-			contentOwner = deferredContentDepth > 0 ? nil : (flattenedOwner ?? semanticTree?.owners[ObjectIdentifier(block)])
+			contentOwner = deferredContentDepth > 0 ? nil : semanticTree?.owners[ObjectIdentifier(block)]
 			defer { contentOwner = savedOwner; finishMarking() }
 			paintBackground(block)
 			paintBorders(block)
@@ -244,9 +243,6 @@ public final class Painter {
 			}
 			stream.popState()
 		case .block(let block, _, _):
-			let previous = flattenedOwner
-			flattenedOwner = contentOwner
-			defer { flattenedOwner = previous }
 			atomicDepth += 1
 			paint(block)
 			atomicDepth -= 1
@@ -587,8 +583,9 @@ public final class Painter {
 		let color = fragment.style.color
 		// Fully transparent text is laid out but not seen.
 		guard color.alpha > 0 else { return }
-		let owner = fragment.markerOwner.flatMap { semanticTree?.labels[$0] ?? semanticTree?.owners[$0] } ?? contentOwner
-		markContent(owner)
+		let owner = fragment.markerOwner.flatMap { semanticTree?.labels[$0] ?? semanticTree?.owners[$0] } ?? fragment.sourceBox.flatMap { semanticTree?.owners[$0] } ?? contentOwner
+		let source = fragment.markerOwner ?? fragment.sourceBox
+		markContent(deferredContentDepth > 0 ? nil : owner, order: source.flatMap { semanticTree?.positions[$0] } ?? 0)
 
 		let letterSpacing = fragment.style.letterSpacing
 		stream.beginText()

@@ -284,7 +284,7 @@ public enum HTMLRenderer {
 		PDFRenderMetadata.apply(to: pdf, date: options.metadataDate, title: title, authors: authors, language: language)
 		let fontBuilder = FontResourceBuilder(pdf: pdf, compress: options.compressStreams)
 		var pageObjects: [PDFDictionary] = []
-		var markedPages: [(PDFDictionary, [SemanticTree.Node])] = []
+		var markedPages: [(PDFDictionary, [SemanticTree.Sequence])] = []
 		var warnedMarginBoxOmission = false
 		for run in runs {
 			ensureLayout(for: run)

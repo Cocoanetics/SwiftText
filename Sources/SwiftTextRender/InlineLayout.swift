@@ -16,7 +16,7 @@ extension LayoutEngine {
 	/// measures a token stream to size a shrink-to-fit box, so this is visible to
 	/// Layout.swift.
 	enum InlineToken {
-		case word(String, ComputedStyle, href: String?, decorations: TextDecorationRuns)
+		case word(String, ComputedStyle, href: String?, decorations: TextDecorationRuns, source: ObjectIdentifier? = nil)
 		case checkbox(isChecked: Bool, style: ComputedStyle)
 		/// A replaced image, placed as one unbreakable box.
 		case image(DecodedImage, ComputedStyle, href: String?)
@@ -66,7 +66,7 @@ extension LayoutEngine {
 		for token in tokens {
 			tokenScalarStart.append(bidiScalars.count)
 			switch token {
-			case .word(let word, _, _, _): bidiScalars.append(contentsOf: word.unicodeScalars)
+			case .word(let word, _, _, _, _): bidiScalars.append(contentsOf: word.unicodeScalars)
 			case .checkbox, .image, .block: bidiScalars.append("\u{FFFC}")
 			case .spacer, .wrapOpportunity: bidiScalars.append("\u{200B}")
 			case .space: bidiScalars.append(" ")
@@ -267,6 +267,7 @@ extension LayoutEngine {
 				   fragments[last].href == word.href,
 				   fragments[last].decorations == word.decorations,
 				   fragments[last].bidiLevel == word.level,
+				   fragments[last].sourceBox == word.source,
 				   abs(fragments[last].x + fragments[last].width - penX) < 0.001 {
 					fragments[last].text += piece.text
 					fragments[last].width += piece.width
@@ -277,6 +278,7 @@ extension LayoutEngine {
 				                            width: piece.width, baseline: 0, href: word.href,
 				                            bidiLevel: word.level, font: piece.font)
 				fragment.decorations = word.decorations
+				fragment.sourceBox = word.source
 				fragments.append(fragment)
 				penX += piece.width
 			}
@@ -456,9 +458,9 @@ extension LayoutEngine {
 		func measuredParts(of group: Range<Int>) -> [WordGroupPart] {
 			group.compactMap { index in
 				switch tokens[index] {
-				case .word(let text, let style, let href, let decorations):
+				case .word(let text, let style, let href, let decorations, let source):
 					return .word(measureWord(text, style: style, href: href, decorations: decorations,
-					                         level: wordLevel(index)))
+					                         level: wordLevel(index), source: source))
 				case .spacer(let edge):
 					return .edge(edge, width: edge.width(percentageBasis: contentWidth))
 				default:
@@ -561,7 +563,7 @@ extension LayoutEngine {
 
 	/// Measure a word token for the line.
 	func measureWord(_ word: String, style: ComputedStyle, href: String? = nil,
-	                 decorations: TextDecorationRuns = TextDecorationRuns(), level: UInt8 = 0) -> MeasuredWord {
+	                 decorations: TextDecorationRuns = TextDecorationRuns(), level: UInt8 = 0, source: ObjectIdentifier? = nil) -> MeasuredWord {
 		// Soft hyphens are break opportunities, not glyphs: they leave the
 		// text and reappear as a visible hyphen where a line breaks at one.
 		let (rawWord, softHyphenBreaks) = removingSoftHyphens(from: word, style: style)
@@ -592,7 +594,7 @@ extension LayoutEngine {
 				+ style.letterSpacing * Double(text.unicodeScalars.count)
 			pieces.append(TextPiece(text: text, font: run.font, width: width))
 		}
-		return MeasuredWord(style: style, href: href, decorations: decorations, level: level, pieces: pieces,
+		return MeasuredWord(style: style, href: href, decorations: decorations, source: source, level: level, pieces: pieces,
 		                    softHyphenBreaks: softHyphenBreaks, joinedOffsets: joinedOffsets)
 	}
 
@@ -628,9 +630,9 @@ private func removingSoftHyphens(from word: String, style: ComputedStyle) -> (wo
 	/// per ``smallCapsRuns(of:style:)`` run. The tokens touch, so they stay one
 	/// word group.
 	private func appendWords(_ word: String, style: ComputedStyle, href: String?, decorations: TextDecorationRuns,
-	                         to tokens: inout [InlineToken]) {
+	                         source: ObjectIdentifier, to tokens: inout [InlineToken]) {
 		for run in Self.smallCapsRuns(of: word, style: style) {
-			tokens.append(.word(run.text, run.style, href: href, decorations: decorations))
+			tokens.append(.word(run.text, run.style, href: href, decorations: decorations, source: source))
 		}
 	}
 
@@ -682,7 +684,7 @@ private func removingSoftHyphens(from word: String, style: ComputedStyle) -> (wo
 				var segmentIsSpace = false
 				func flush() {
 					guard !segment.isEmpty else { return }
-					appendWords(segment, style: style, href: href, decorations: decorations, to: &tokens)
+					appendWords(segment, style: style, href: href, decorations: decorations, source: ObjectIdentifier(text), to: &tokens)
 					segment = ""
 				}
 				for character in text.text {
@@ -702,7 +704,7 @@ private func removingSoftHyphens(from word: String, style: ComputedStyle) -> (wo
 			let content = style.whiteSpace.collapsesWhitespace ? collapseWhitespace(text.text) : text.text
 			var word = ""
 			func flushWord() {
-				if !word.isEmpty { appendWords(word, style: style, href: href, decorations: decorations, to: &tokens); word = "" }
+				if !word.isEmpty { appendWords(word, style: style, href: href, decorations: decorations, source: ObjectIdentifier(text), to: &tokens); word = "" }
 			}
 			for character in content {
 				if character == "\n" && !style.whiteSpace.collapsesWhitespace {

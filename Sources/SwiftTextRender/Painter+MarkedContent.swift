@@ -7,13 +7,13 @@ extension Painter {
 		case artifact(String)
 	}
 
-	func markContent(_ node: SemanticTree.Node?) {
+	func markContent(_ node: SemanticTree.Node?, order: Int) {
 		guard let node else { finishMarking(); return }
 		let next = Marking.content(ObjectIdentifier(node))
 		guard semanticTree != nil, marking != next else { return }
 		finishMarking()
 		stream.beginMarkedContent(node.tag, mcid: markedOwners.count)
-		markedOwners.append(node)
+		markedOwners.append(SemanticTree.Sequence(node: node, order: order))
 		marking = next
 	}
 

@@ -206,6 +206,8 @@ public struct TextFragment {
 	var inlineControl: InlineControl?
 	/// The list item that generated this marker, even on a descendant line.
 	var markerOwner: ObjectIdentifier?
+	/// The surviving text box, retained through tokenization and line fragmentation.
+	var sourceBox: ObjectIdentifier?
 	/// Decorations are identified by their originating element so whitespace
 	/// gaps within one run can be painted without joining separate runs.
 	var decorations: TextDecorationRuns

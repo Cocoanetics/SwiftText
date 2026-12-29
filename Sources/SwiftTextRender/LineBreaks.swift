@@ -65,6 +65,7 @@ extension LayoutEngine {
 		let style: ComputedStyle
 		let href: String?
 		let decorations: TextDecorationRuns
+		let source: ObjectIdentifier?
 		let level: UInt8
 		/// The visible text in runs of one font. Soft hyphens and word joiners
 		/// have left it.
@@ -101,7 +102,7 @@ extension LayoutEngine {
 		func isPreservedSpace(_ text: String) -> Bool { text.allSatisfy { $0 == " " || $0 == "\t" } }
 		var first = start
 		while first < tokens.count, case .spacer(let edge) = tokens[first], edge.isLeading { first += 1 }
-		guard first < tokens.count, case .word(let text, _, _, _) = tokens[first] else { return nil }
+		guard first < tokens.count, case .word(let text, _, _, _, _) = tokens[first] else { return nil }
 		if isPreservedSpace(text) { return first == start ? start ..< start + 1 : nil }
 		var end = first + 1
 		var next = end
@@ -109,7 +110,7 @@ extension LayoutEngine {
 			switch tokens[next] {
 			case .spacer:
 				next += 1
-			case .word(let text, _, _, _) where !isPreservedSpace(text):
+			case .word(let text, _, _, _, _) where !isPreservedSpace(text):
 				next += 1
 				end = next
 			default:
