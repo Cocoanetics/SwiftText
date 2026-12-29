@@ -65,7 +65,8 @@ final class SemanticTree {
 			guard hasContent(node) else { return }
 			let element = pdf.addStructureElement(node.tag, parent: parent)
 			elements[ObjectIdentifier(node)] = element
-			if let own = node.language, !own.isEmpty, own != language { element.dictionary["Lang"] = PDFString(own) }
+			// An empty string explicitly means unknown language and must override inheritance.
+			if let own = node.language, own != language { element.dictionary["Lang"] = PDFString(own) }
 			for child in node.children { create(child, parent: element, language: node.language) }
 		}
 		create(root, parent: nil, language: root.language)

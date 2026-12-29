@@ -219,4 +219,23 @@ extension TaggedStructureTests {
 		#expect(paragraphs[0].1.contains("/Lang (de)"))
 		#expect(!paragraphs[1].1.contains("/Lang"))
 	}
+
+	@Test(arguments: ["lang=''", "lang='  '", "xml:lang=''"])
+	func explicitUnknownLanguageOverrides(_ attribute: String) async throws {
+		let html = "<section lang='de'><p \(attribute)>Unknown language</p></section>"
+			+ "<ol lang='de'><li \(attribute)><p>Inherited unknown language</p></li></ol><p>English sibling</p>"
+		let pdf = TaggedPDF(try await HTMLRenderer.renderPDF(html: html, options: RenderOptions(compressStreams: false), language: "en"))
+		try pdf.validate()
+		#expect(pdf.text.contains("/Lang (en)"))
+		let paragraphs = pdf.elements("P")
+		#expect(paragraphs.count == 3)
+		#expect(paragraphs[0].1.contains("/Lang ()"))
+		#expect(!paragraphs[1].1.contains("/Lang"))
+		#expect(!paragraphs[2].1.contains("/Lang"))
+		let item = try #require(pdf.elements("LI").first)
+		#expect(item.1.contains("/Lang ()"))
+		let body = try #require(pdf.elements("LBody").first)
+		#expect(!body.1.contains("/Lang"))
+	}
+
 }
