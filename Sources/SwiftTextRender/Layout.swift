@@ -862,7 +862,7 @@ public final class LayoutEngine {
 					+ (style.margin.right.resolved(percentageBasis: 0) ?? 0)
 				hasContent = true
 				pendingSpace = nil
-			case .image(let image, let style, _):
+			case .image(let image, let style, _, _):
 				if hasContent, let space = pendingSpace {
 					lineWidth += fonts.font(for: space).width(of: " ", size: space.fontSize) + space.wordSpacing
 				}
@@ -950,7 +950,7 @@ public final class LayoutEngine {
 				runWidth += (style.margin.left.resolved(percentageBasis: 0) ?? 0)
 					+ style.fontSize
 					+ (style.margin.right.resolved(percentageBasis: 0) ?? 0)
-			case .image(let image, let style, _):
+			case .image(let image, let style, _, _):
 				// A line may break on either side of a replaced image that wraps, so
 				// it is a run of its own. In a nowrap phrase it is part of the run.
 				if style.whiteSpace.wraps {

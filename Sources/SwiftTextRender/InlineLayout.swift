@@ -19,7 +19,7 @@ extension LayoutEngine {
 		case word(String, ComputedStyle, href: String?, decorations: TextDecorationRuns, source: ObjectIdentifier? = nil)
 		case checkbox(isChecked: Bool, style: ComputedStyle)
 		/// A replaced image, placed as one unbreakable box.
-		case image(DecodedImage, ComputedStyle, href: String?)
+		case image(DecodedImage, ComputedStyle, href: String?, source: ObjectIdentifier)
 		/// An inline-block, placed as one unbreakable box.
 		case block(BlockBox, ComputedStyle)
 		/// The left or right margin, border and padding of an inline box: an
@@ -431,7 +431,7 @@ extension LayoutEngine {
 				case .checkbox(_, let style):
 					if style.whiteSpace.wraps { return width }
 					add(checkboxWidth(style))
-				case .image(let image, let style, _):
+				case .image(let image, let style, _, _):
 					let metrics = replacedBoxMetrics(of: image, style: style, containingWidth: contentWidth)
 					// The line skips an image of no size, so the phrase goes on past it.
 					if metrics.width == 0, metrics.height == 0 { break }
@@ -529,11 +529,12 @@ extension LayoutEngine {
 				let leadingMargin = style.margin.left.resolved(percentageBasis: contentWidth) ?? 0
 				placeAtomic(.checkbox(isChecked: isChecked, size: style.fontSize, leadingMargin: leadingMargin),
 				            width: checkboxWidth(style), style: style, href: nil, tokenIndex: tokenIndex)
-			case .image(let image, let style, let href):
+			case .image(let image, let style, let href, let source):
 				let metrics = replacedBoxMetrics(of: image, style: style, containingWidth: contentWidth)
 				if metrics.width == 0, metrics.height == 0 { continue }
 				// `finishLine` decides the vertical position.
 				placeAtomic(.image(image, metrics, top: 0), width: metrics.width, style: style, href: href, tokenIndex: tokenIndex)
+				fragments[fragments.count - 1].sourceBox = source
 			case .block(let block, let style):
 				let metrics = layoutAtomicBlock(block, containingWidth: contentWidth)
 				// Whether it may move to the next line is the line's `white-space`.
@@ -721,7 +722,7 @@ private func removingSoftHyphens(from word: String, style: ComputedStyle) -> (wo
 			flushWord()
 		} else if let inline = box as? InlineBox {
 			if let image = inline.image {
-				tokens.append(.image(image, inline.style, href: href))
+				tokens.append(.image(image, inline.style, href: href, source: ObjectIdentifier(inline)))
 				return
 			}
 			if let content = inline.atomicBlock {

@@ -90,6 +90,7 @@ public final class Painter {
 
 	private let builder: FontResourceBuilder
 	private var linkAnnotations: [PDFDictionary] = []
+	var structuredAnnotations: [(PDFDictionary, SemanticTree.Node)] = []
 	private let internalAnchors: Set<String>
 	private let baseURL: URL?
 	/// Annotations whose `href` names a known anchor. Their `/A` action is a
@@ -253,7 +254,7 @@ public final class Painter {
 			let radius = fragment.style.usedBorderRadius(width: metrics.borderWidth, height: metrics.borderHeight)
 			paintBackground(fragment.style.backgroundColor, x: borderX, top: borderTop,
 			                width: metrics.borderWidth, height: metrics.borderHeight, radius: radius)
-			finishMarking()
+			markImage(source: fragment.sourceBox)
 			let clip = radius > 0
 				? RoundedBox(x: borderX, top: borderTop, width: metrics.borderWidth, height: metrics.borderHeight, radius: radius)
 				: nil
@@ -263,7 +264,7 @@ public final class Painter {
 			             width: metrics.borderWidth, height: metrics.borderHeight, radius: radius)
 			if let href = fragment.href {
 				addLinkAnnotation(x: fragment.x, width: metrics.width, top: marginTop,
-				                  bottom: marginTop + metrics.height, anchor: fragment.baseline, href: href)
+				                  bottom: marginTop + metrics.height, anchor: fragment.baseline, href: href, owner: fragment.sourceBox.flatMap { semanticTree?.linkOwners[$0] })
 			}
 		}
 	}
@@ -401,7 +402,7 @@ public final class Painter {
 	// MARK: - Images
 
 	private func paintImage(_ box: BlockBox, image: DecodedImage) {
-		finishMarking()
+		markImage(source: ObjectIdentifier(box))
 		let border = box.usedBorder
 		let style = box.style
 		let paddingLeft = style.padding.left.resolved(percentageBasis: 0) ?? 0
@@ -419,7 +420,16 @@ public final class Painter {
 		// `<a href="…"><img style="display: block"></a>`: the image is the link.
 		if let href = box.linkHref {
 			addLinkAnnotation(x: box.x, width: box.width, top: box.y, bottom: box.y + box.height,
-			                  anchor: box.y, href: href)
+			                  anchor: box.y, href: href, owner: semanticTree?.linkOwners[ObjectIdentifier(box)])
+		}
+	}
+
+	private func markImage(source: ObjectIdentifier?) {
+		let owner = source.flatMap { semanticTree?.owners[$0] }
+		if owner?.tag == "Figure", deferredContentDepth == 0, !paintingRepeatedHeader {
+			markContent(owner, order: source.flatMap { semanticTree?.positions[$0] } ?? 0)
+		} else {
+			finishMarking()
 		}
 	}
 
@@ -708,12 +718,12 @@ public final class Painter {
 		let ascent = font.ascent(size: fragment.style.fontSize)
 		let descent = font.descent(size: fragment.style.fontSize)
 		addLinkAnnotation(x: fragment.x, width: fragment.width, top: fragment.baseline - ascent,
-		                  bottom: fragment.baseline + descent, anchor: fragment.baseline, href: href)
+		                  bottom: fragment.baseline + descent, anchor: fragment.baseline, href: href, owner: fragment.sourceBox.flatMap { semanticTree?.linkOwners[$0] })
 	}
 
 	/// A `/Link` annotation over a rectangle in column coordinates, if the line
 	/// it belongs to — identified by its baseline, `anchor` — is on this page.
-	private func addLinkAnnotation(x: Double, width: Double, top: Double, bottom: Double, anchor: Double, href: String) {
+	private func addLinkAnnotation(x: Double, width: Double, top: Double, bottom: Double, anchor: Double, href: String, owner: SemanticTree.Node? = nil) {
 		guard paintingRepeatedHeader || (anchor >= geometry.columnTop
 		      && anchor <= geometry.columnTop + geometry.sliceHeightPx) else { return }
 		let topPageY = pageY(top)
@@ -731,6 +741,7 @@ public final class Painter {
 			("A", PDFDictionary([("S", "/URI"), ("URI", PDFString(href))]))
 		])
 		linkAnnotations.append(annotation)
+		if let owner, deferredContentDepth == 0, !paintingRepeatedHeader { structuredAnnotations.append((annotation, owner)) }
 		if let fragment = FootnoteSet.fragment(ofHref: href, baseURL: baseURL) {
 			let id = internalAnchors.contains(fragment) ? fragment : fragment.removingPercentEncoding
 			if let id, internalAnchors.contains(id) { internalLinks.append((annotation, id)) }
