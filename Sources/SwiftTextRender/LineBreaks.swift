@@ -58,6 +58,12 @@ extension LayoutEngine {
 		let text: String
 		let font: Font
 		let width: Double
+		/// The source text behind `text`, in order, when what is drawn differs from
+		/// it: shaped Arabic, synthesised small capitals, an added hyphen. Measuring
+		/// a word gives one entry per character of `text`, so it can be cut anywhere.
+		var sources: [String]?
+
+		var sourceText: String { sources?.joined() ?? text }
 	}
 
 	/// A word token measured for the line.
@@ -65,7 +71,7 @@ extension LayoutEngine {
 		let style: ComputedStyle
 		let href: String?
 		let decorations: TextDecorationRuns
-		let source: ObjectIdentifier?
+		let source: TextSource?
 		let level: UInt8
 		/// The visible text in runs of one font. Soft hyphens and word joiners
 		/// have left it.
@@ -131,6 +137,8 @@ extension LayoutEngine {
 			let width: Double
 			/// Index of the part of the group it comes from.
 			let part: Int
+			/// The source text `text` was made from (see `TextPiece.sources`).
+			var source = ""
 		}
 
 		let units: [Unit]
@@ -160,12 +168,13 @@ extension LayoutEngine {
 					units.append(Unit(text: "", font: nil, width: width, part: index))
 				case .word(let word):
 					for piece in word.pieces {
-						for character in piece.text {
+						for (offset, character) in piece.text.enumerated() {
 							let text = String(character)
 							let width = piece.font.width(of: text, size: word.style.fontSize)
 								+ word.style.letterSpacing * Double(text.unicodeScalars.count)
 							textUnits.append(units.count)
-							units.append(Unit(text: text, font: piece.font, width: width, part: index))
+							units.append(Unit(text: text, font: piece.font, width: width, part: index,
+							                  source: piece.sources?[offset] ?? text))
 						}
 					}
 				}

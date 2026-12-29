@@ -299,7 +299,7 @@ public final class LayoutEngine {
 
 	// MARK: - Table layout
 
-	private struct CellPlacement {
+	struct CellPlacement {
 		let cell: BlockBox
 		let row: Int
 		let column: Int
@@ -307,7 +307,7 @@ public final class LayoutEngine {
 		let rowspan: Int
 	}
 
-	private struct TableRow {
+	struct TableRow {
 		let box: BlockBox
 		let cells: [BlockBox]
 		let groups: [BlockBox]
@@ -331,7 +331,7 @@ public final class LayoutEngine {
 		let side: BorderSide
 	}
 
-	private struct TableGrid {
+	struct TableGrid {
 		let rows: [TableRow]
 		let placements: [CellPlacement]
 		let slots: [Int: CellPlacement]
@@ -423,7 +423,7 @@ public final class LayoutEngine {
 
 	private func resolveCollapsedBorders(in table: BlockBox) {
 		guard table.style.borderCollapse == .collapse else { return }
-		let grid = tableGrid(for: table)
+		let grid = Self.tableGrid(for: table)
 		guard !grid.rows.isEmpty, grid.columnCount > 0 else { return }
 
 		var boxes: [BlockBox] = [table]
@@ -515,7 +515,9 @@ public final class LayoutEngine {
 		}
 	}
 
-	private func tableGrid(for table: BlockBox) -> TableGrid {
+	/// The rows and cells of a table as layout places them. The structure tree
+	/// reads the same grid, so its spans are the ones on the page.
+	static func tableGrid(for table: BlockBox) -> TableGrid {
 		let rows = collectTableRows(table)
 		var placements: [CellPlacement] = []
 		var slots: [Int: CellPlacement] = [:]
@@ -542,7 +544,7 @@ public final class LayoutEngine {
 	/// Lay out a `display: table` box as a content-sized column grid, honoring
 	/// colspan and rowspan.
 	private func layoutTable(_ table: BlockBox, contentWidth: Double, contentX: Double, contentTop: Double) -> Double {
-		let grid = tableGrid(for: table)
+		let grid = Self.tableGrid(for: table)
 		let rows = grid.rows
 		guard !rows.isEmpty else { return 0 }
 		let collapsed = table.style.borderCollapse == .collapse
@@ -738,7 +740,7 @@ public final class LayoutEngine {
 	/// The narrowest and the preferred content width of a table's grid, cell
 	/// spacing included.
 	private func tableIntrinsicContentWidths(_ table: BlockBox) -> (minimum: Double, preferred: Double) {
-		let grid = tableGrid(for: table)
+		let grid = Self.tableGrid(for: table)
 		guard grid.columnCount > 0 else { return (0, 0) }
 		let spacing = table.style.borderCollapse == .collapse ? 0 : table.style.borderSpacing.horizontal
 		let columns = columnMetrics(grid.placements, columnCount: grid.columnCount, spacing: spacing)
@@ -843,7 +845,7 @@ public final class LayoutEngine {
 		var pendingSpace: ComputedStyle?
 		for token in tokens {
 			switch token {
-			case .space(let style):
+			case .space(let style, _):
 				// Spaces collapse into the one layout keeps (see `layoutInline`).
 				if hasContent, style.whiteSpace.wraps || pendingSpace?.whiteSpace.wraps != true {
 					pendingSpace = style
@@ -853,7 +855,7 @@ public final class LayoutEngine {
 				lineWidth = 0
 				hasContent = false
 				pendingSpace = nil
-			case .checkbox(_, let style):
+			case .checkbox(_, let style, _):
 				if hasContent, let space = pendingSpace {
 					lineWidth += fonts.font(for: space).width(of: " ", size: space.fontSize) + space.wordSpacing
 				}
@@ -935,7 +937,7 @@ public final class LayoutEngine {
 		var groupEnd = 0
 		for (index, token) in tokens.enumerated() where index >= groupEnd {
 			switch token {
-			case .space(let style):
+			case .space(let style, _):
 				// Spaces collapse into one, which still wraps where any of them does.
 				if hasContent, style.whiteSpace.wraps || pendingSpace?.whiteSpace.wraps != true {
 					pendingSpace = style
@@ -944,7 +946,7 @@ public final class LayoutEngine {
 				finishRun()
 				hasContent = false
 				pendingSpace = nil
-			case .checkbox(_, let style):
+			case .checkbox(_, let style, _):
 				prepareContent(wrapping: style.whiteSpace.wraps)
 				beginContent()
 				runWidth += (style.margin.left.resolved(percentageBasis: 0) ?? 0)
@@ -1080,14 +1082,14 @@ public final class LayoutEngine {
 		}
 	}
 
-	private func spanAttribute(_ cell: BlockBox, _ name: String) -> Int {
+	private static func spanAttribute(_ cell: BlockBox, _ name: String) -> Int {
 		guard let value = cell.element?.attributeValue(name),
 		      let number = Int(value.trimmingCharacters(in: .whitespaces)) else { return 1 }
 		return max(1, number)
 	}
 
 	/// Collect table rows (and their cells), descending through row groups.
-	private func collectTableRows(_ table: BlockBox) -> [TableRow] {
+	private static func collectTableRows(_ table: BlockBox) -> [TableRow] {
 		var rows: [TableRow] = []
 		func walk(_ box: BlockBox, groups: [BlockBox]) {
 			for child in box.children {

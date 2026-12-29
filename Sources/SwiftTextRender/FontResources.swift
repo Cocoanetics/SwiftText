@@ -69,8 +69,13 @@ public final class FontResourceBuilder {
 	}
 
 	/// Record that `glyph` (produced by `scalar`) is used by an embedded font.
-	func recordGlyph(_ glyph: Int, scalar: Unicode.Scalar, fontKey: String) {
-		usedGlyphs[fontKey, default: [:]][glyph] = scalar
+	/// The first scalar to use a glyph is the one the font's ToUnicode map gives
+	/// for it. Returns whether that is `scalar`.
+	@discardableResult
+	func recordGlyph(_ glyph: Int, scalar: Unicode.Scalar, fontKey: String) -> Bool {
+		let recorded = usedGlyphs[fontKey, default: [:]][glyph] ?? scalar
+		usedGlyphs[fontKey, default: [:]][glyph] = recorded
+		return recorded == scalar
 	}
 
 	/// The first WinAnsiEncoding code a standard font's `/Widths` describes.

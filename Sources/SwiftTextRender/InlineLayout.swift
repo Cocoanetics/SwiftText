@@ -16,8 +16,8 @@ extension LayoutEngine {
 	/// measures a token stream to size a shrink-to-fit box, so this is visible to
 	/// Layout.swift.
 	enum InlineToken {
-		case word(String, ComputedStyle, href: String?, decorations: TextDecorationRuns, source: ObjectIdentifier? = nil)
-		case checkbox(isChecked: Bool, style: ComputedStyle)
+		case word(String, ComputedStyle, href: String?, decorations: TextDecorationRuns, source: TextSource? = nil)
+		case checkbox(isChecked: Bool, style: ComputedStyle, source: ObjectIdentifier)
 		/// A replaced image, placed as one unbreakable box.
 		case image(DecodedImage, ComputedStyle, href: String?, source: ObjectIdentifier)
 		/// An inline-block, placed as one unbreakable box.
@@ -25,11 +25,18 @@ extension LayoutEngine {
 		/// The left or right margin, border and padding of an inline box: an
 		/// advance that stays with the text beside it.
 		case spacer(InlineEdge)
-		case space(ComputedStyle)
+		case space(ComputedStyle, source: ObjectIdentifier)
 		case forcedBreak(ComputedStyle)
 		/// A `<wbr>`: the line may break here, between words that would
 		/// otherwise touch. It ends a word group and paints nothing.
 		case wrapOpportunity
+	}
+
+	/// Where a word came from: its text box, and the text as written when
+	/// synthesised small capitals draw other letters.
+	struct TextSource {
+		let box: ObjectIdentifier
+		var original: String?
 	}
 
 	/// One side's margin, border and padding of an inline box. Percentages
@@ -85,6 +92,10 @@ extension LayoutEngine {
 		var fragments: [TextFragment] = []
 		var penX = box.style.textIndent // first line indentation (reset to 0 after)
 		var pendingSpace: ComputedStyle?
+		/// The text box the pending space came from.
+		var pendingSpaceSource: ObjectIdentifier?
+		/// A space or line break that belongs before the next text on record.
+		var leadingSeparator = ""
 		/// Leading inline edges advanced past since the last fragment. They belong
 		/// to the content after them, so a break before that content carries them
 		/// to the next line.
@@ -154,8 +165,24 @@ extension LayoutEngine {
 			}
 		}
 
+		/// Record the pending space with the text on one side of it. It draws
+		/// nothing, but without it the words around it would read as one. It goes
+		/// with the text before it unless only the text after it, `next`, shares
+		/// its source: a space before a link is not part of the link.
+		func recordPendingSpace(next: ObjectIdentifier?) {
+			guard pendingSpace != nil, let last = fragments.indices.last else { return }
+			let followsText = !fragments[last].isReplaced
+			if followsText, next == nil || next != pendingSpaceSource || fragments[last].sourceBox == pendingSpaceSource {
+				fragments[last].logicalText = (fragments[last].logicalText ?? fragments[last].text) + " "
+			} else {
+				leadingSeparator = " "
+			}
+		}
+
 		func finishLine(isLast: Bool) {
 			guard !fragments.isEmpty else { pendingSpace = nil; return }
+			if !isLast { recordPendingSpace(next: nil) }
+			for index in fragments.indices { fragments[index].logicalIndex = index }
 			let (lineHeight, baselineFromTop) = lineMetrics(&fragments, strut: box.style)
 			// Leading edges with no content after them yet start the next line.
 			let carried = leadingEdges
@@ -224,7 +251,8 @@ extension LayoutEngine {
 		/// Place an unbreakable inline box — a checkbox or an image — moving to a
 		/// new line first if it does not fit after the pending space, with the rest
 		/// of the phrase it is part of.
-		func placeAtomic(_ control: TextFragment.InlineControl, width: Double, style: ComputedStyle, href: String?, tokenIndex: Int) {
+		func placeAtomic(_ control: TextFragment.InlineControl, width: Double, style: ComputedStyle, href: String?, tokenIndex: Int,
+		                 source: ObjectIdentifier? = nil) {
 			let precedingSpaceWidth = pendingSpace.map(spaceWidth) ?? 0
 			let mayBreakBefore = style.whiteSpace.wraps || pendingSpace?.whiteSpace.wraps == true
 			// The slack lets boxes whose percentage widths add up to the line
@@ -233,6 +261,7 @@ extension LayoutEngine {
 			   penX + precedingSpaceWidth + width + phraseWidth(from: tokenIndex + 1) > contentWidth + 0.01 {
 				finishLine(isLast: false)
 			} else {
+				recordPendingSpace(next: source)
 				penX += precedingSpaceWidth
 				if pendingSpace != nil { spaceBoundaries.insert(fragments.count) }
 				pendingSpace = nil
@@ -240,6 +269,13 @@ extension LayoutEngine {
 			var fragment = TextFragment(text: "", style: style, x: penX, y: 0, width: width, baseline: 0, href: href,
 			                            bidiLevel: wordLevel(tokenIndex), font: fonts.font(for: style))
 			fragment.inlineControl = control
+			fragment.sourceBox = source
+			// A checkbox reads as a character; anything else is content of its own,
+			// which separates the text around it.
+			if case .checkbox(let isChecked, _, _) = control {
+				fragment.logicalText = leadingSeparator + (isChecked ? "\u{2611}" : "\u{2610}")
+			}
+			leadingSeparator = ""
 			fragments.append(fragment)
 			leadingEdges = 0
 			penX += width
@@ -267,8 +303,9 @@ extension LayoutEngine {
 				   fragments[last].href == word.href,
 				   fragments[last].decorations == word.decorations,
 				   fragments[last].bidiLevel == word.level,
-				   fragments[last].sourceBox == word.source,
+				   fragments[last].sourceBox == word.source?.box,
 				   abs(fragments[last].x + fragments[last].width - penX) < 0.001 {
+					fragments[last].logicalText = (fragments[last].logicalText ?? fragments[last].text) + piece.sourceText
 					fragments[last].text += piece.text
 					fragments[last].width += piece.width
 					penX += piece.width
@@ -278,7 +315,9 @@ extension LayoutEngine {
 				                            width: piece.width, baseline: 0, href: word.href,
 				                            bidiLevel: word.level, font: piece.font)
 				fragment.decorations = word.decorations
-				fragment.sourceBox = word.source
+				fragment.sourceBox = word.source?.box
+				fragment.logicalText = leadingSeparator + piece.sourceText
+				leadingSeparator = ""
 				fragments.append(fragment)
 				penX += piece.width
 			}
@@ -307,13 +346,15 @@ extension LayoutEngine {
 				hyphens[boundaries[index]]?.piece.width ?? 0
 			}
 			var chunkText = ""
+			var chunkSource = ""
 			var chunkWidth = 0.0
 			var chunkFont: Font?
 			var chunkPart = 0
 			func flushChunk() {
 				guard let font = chunkFont, case .word(let word) = parts[chunkPart] else { return }
-				append([TextPiece(text: chunkText, font: font, width: chunkWidth)], of: word)
+				append([TextPiece(text: chunkText, font: font, width: chunkWidth, sources: [chunkSource])], of: word)
 				chunkText = ""
+				chunkSource = ""
 				chunkWidth = 0
 				chunkFont = nil
 			}
@@ -343,6 +384,7 @@ extension LayoutEngine {
 					chunkFont = font
 					chunkPart = unit.part
 					chunkText += unit.text
+					chunkSource += unit.source
 					chunkWidth += unit.width
 				}
 				flushChunk()
@@ -355,6 +397,7 @@ extension LayoutEngine {
 					if mayBreakBefore, penX + width + first > contentWidth {
 						finishLine(isLast: false)
 					} else {
+						recordPendingSpace(next: firstSource(parts))
 						penX += width
 						spaceBoundaries.insert(fragments.count)
 						pendingSpace = nil
@@ -385,6 +428,12 @@ extension LayoutEngine {
 				appendUnits(units[segmentStarts[next] ..< boundaries[taken - 1]])
 				next = taken
 			}
+		}
+
+		/// The text box a word group's first word came from.
+		func firstSource(_ parts: [WordGroupPart]) -> ObjectIdentifier? {
+			for case .word(let word) in parts { return word.source?.box }
+			return nil
 		}
 
 		/// Whether a word group's own text lets the line break before it.
@@ -425,10 +474,10 @@ extension LayoutEngine {
 					continue
 				}
 				switch tokens[index] {
-				case .space(let style):
+				case .space(let style, _):
 					if style.whiteSpace.wraps { return width }
 					space = style
-				case .checkbox(_, let style):
+				case .checkbox(_, let style, _):
 					if style.whiteSpace.wraps { return width }
 					add(checkboxWidth(style))
 				case .image(let image, let style, _, _):
@@ -489,6 +538,7 @@ extension LayoutEngine {
 				}
 			}
 			if !fragments.isEmpty, let style = pendingSpace {
+				recordPendingSpace(next: firstSource(parts))
 				penX += spaceWidth(style)
 				spaceBoundaries.insert(fragments.count)
 				pendingSpace = nil
@@ -504,12 +554,14 @@ extension LayoutEngine {
 		var groupEnd = 0
 		for (tokenIndex, token) in tokens.enumerated() where tokenIndex >= groupEnd {
 			switch token {
-			case .space(let style):
+			case .space(let style, let source):
 				// Spaces collapse into one, which still wraps where any of them does.
 				if !fragments.isEmpty, style.whiteSpace.wraps || pendingSpace?.whiteSpace.wraps != true {
+					if pendingSpace == nil { pendingSpaceSource = source }
 					pendingSpace = style
 				}
 			case .forcedBreak(let style):
+				defer { leadingSeparator += "\n" }
 				if !fragments.isEmpty {
 					// A forced break ends justification just like the paragraph's last line.
 					finishLine(isLast: true)
@@ -525,15 +577,16 @@ extension LayoutEngine {
 					lineTop += height
 				}
 				pendingSpace = nil
-			case .checkbox(let isChecked, let style):
+			case .checkbox(let isChecked, let style, let source):
 				let leadingMargin = style.margin.left.resolved(percentageBasis: contentWidth) ?? 0
 				placeAtomic(.checkbox(isChecked: isChecked, size: style.fontSize, leadingMargin: leadingMargin),
-				            width: checkboxWidth(style), style: style, href: nil, tokenIndex: tokenIndex)
+				            width: checkboxWidth(style), style: style, href: nil, tokenIndex: tokenIndex, source: source)
 			case .image(let image, let style, let href, let source):
 				let metrics = replacedBoxMetrics(of: image, style: style, containingWidth: contentWidth)
 				if metrics.width == 0, metrics.height == 0 { continue }
 				// `finishLine` decides the vertical position.
 				placeAtomic(.image(image, metrics, top: 0), width: metrics.width, style: style, href: href, tokenIndex: tokenIndex)
+				// Set afterwards: an image reads no text, so no space goes with it.
 				fragments[fragments.count - 1].sourceBox = source
 			case .block(let block, let style):
 				let metrics = layoutAtomicBlock(block, containingWidth: contentWidth)
@@ -564,7 +617,7 @@ extension LayoutEngine {
 
 	/// Measure a word token for the line.
 	func measureWord(_ word: String, style: ComputedStyle, href: String? = nil,
-	                 decorations: TextDecorationRuns = TextDecorationRuns(), level: UInt8 = 0, source: ObjectIdentifier? = nil) -> MeasuredWord {
+	                 decorations: TextDecorationRuns = TextDecorationRuns(), level: UInt8 = 0, source: TextSource? = nil) -> MeasuredWord {
 		// Soft hyphens are break opportunities, not glyphs: they leave the
 		// text and reappear as a visible hyphen where a line breaks at one.
 		let (rawWord, softHyphenBreaks) = removingSoftHyphens(from: word, style: style)
@@ -585,25 +638,56 @@ extension LayoutEngine {
 		// reverse the run for visual order; only embedded fonts carry the
 		// presentation-form glyphs.
 		var pieces: [TextPiece] = []
+		// The source of each scalar the runs hold, where the word is not its own source.
+		let scalarSources = source?.original.map(Self.smallCapsSources)
+		var scalarOffset = 0
 		for run in fonts.resolveRuns(rawWord, style: style) {
 			var text = run.text
+			var sources: [String]?
+			let count = text.unicodeScalars.count
+			if let scalarSources, scalarSources.count >= scalarOffset + count {
+				sources = Self.perCharacter(text, scalarSources[scalarOffset ..< scalarOffset + count])
+			}
+			scalarOffset += count
 			if case .embedded(let embedded) = run.font, ArabicShaper.needsShaping(text) {
-				text = ArabicShaper.shape(text, hasForm: { embedded.hasGlyph(for: $0) })
+				let scalars = Array(text.unicodeScalars)
+				let shaped = ArabicShaper.shape(scalars, hasForm: { embedded.hasGlyph(for: $0) })
+				text = String(String.UnicodeScalarView(shaped.map(\.scalar)))
+				sources = Self.perCharacter(text, shaped.map { String(String.UnicodeScalarView(scalars[$0.source])) }[...])
 			}
 			// letter-spacing adds after every character of the run.
 			let width = run.font.width(of: text, size: style.fontSize)
 				+ style.letterSpacing * Double(text.unicodeScalars.count)
-			pieces.append(TextPiece(text: text, font: run.font, width: width))
+			pieces.append(TextPiece(text: text, font: run.font, width: width, sources: sources))
 		}
 		return MeasuredWord(style: style, href: href, decorations: decorations, source: source, level: level, pieces: pieces,
 		                    softHyphenBreaks: softHyphenBreaks, joinedOffsets: joinedOffsets)
+	}
+
+	/// Joins the sources of `text`'s scalars into one per character.
+	private static func perCharacter(_ text: String, _ scalarSources: ArraySlice<String>) -> [String] {
+		var next = scalarSources.startIndex
+		return text.map { character in
+			let end = next + character.unicodeScalars.count
+			defer { next = end }
+			return scalarSources[next ..< end].joined()
+		}
+	}
+
+	/// The source of each scalar of `original` set in small capitals. A letter
+	/// whose capital is several scalars (ß) goes with the first of them.
+	private static func smallCapsSources(of original: String) -> [String] {
+		original.flatMap { character -> [String] in
+			[String(character)] + [String](repeating: "", count: max(0, character.uppercased().unicodeScalars.count - 1))
+		}
 	}
 
 	/// The hyphen added where a line breaks inside a word set in `style`. It
 	/// goes through font fallback like any other character.
 	func addedHyphen(for style: ComputedStyle) -> TextPiece {
 		let font = fonts.resolveRuns("-", style: style).first?.font ?? fonts.font(for: style)
-		return TextPiece(text: "-", font: font, width: font.width(of: "-", size: style.fontSize) + style.letterSpacing)
+		return TextPiece(text: "-", font: font, width: font.width(of: "-", size: style.fontSize) + style.letterSpacing,
+		                 sources: [""])
 	}
 
 	/// Strips U+00AD from a word and reports the character offsets it marked.
@@ -633,25 +717,29 @@ private func removingSoftHyphens(from word: String, style: ComputedStyle) -> (wo
 	private func appendWords(_ word: String, style: ComputedStyle, href: String?, decorations: TextDecorationRuns,
 	                         source: ObjectIdentifier, to tokens: inout [InlineToken]) {
 		for run in Self.smallCapsRuns(of: word, style: style) {
-			tokens.append(.word(run.text, run.style, href: href, decorations: decorations, source: source))
+			tokens.append(.word(run.text, run.style, href: href, decorations: decorations,
+			                    source: TextSource(box: source, original: run.original)))
 		}
 	}
 
 	/// Split `text` into the runs `font-variant-caps` draws it in: full-size
 	/// letters alternating with synthesised small capitals — lowercase letters
 	/// (and, for `all-small-caps`, capitals too) uppercased at a reduced size.
-	/// Without small caps the text is one run in `style`.
-	static func smallCapsRuns(of text: String, style: ComputedStyle) -> [(text: String, style: ComputedStyle)] {
-		guard style.fontVariantCaps != .normal else { return text.isEmpty ? [] : [(text, style)] }
+	/// Without small caps the text is one run in `style`. `original` is the
+	/// text a run of small capitals was written as.
+	static func smallCapsRuns(of text: String, style: ComputedStyle) -> [(text: String, style: ComputedStyle, original: String?)] {
+		guard style.fontVariantCaps != .normal else { return text.isEmpty ? [] : [(text, style, nil)] }
 		var smallStyle = style
 		smallStyle.fontSize = style.fontSize * smallCapsScale
-		var runs: [(text: String, style: ComputedStyle)] = []
+		var runs: [(text: String, style: ComputedStyle, original: String?)] = []
 		var segment = ""
+		var original = ""
 		var segmentIsSmall = false
 		func flush() {
 			guard !segment.isEmpty else { return }
-			runs.append((segment, segmentIsSmall ? smallStyle : style))
+			runs.append((segment, segmentIsSmall ? smallStyle : style, segmentIsSmall ? original : nil))
 			segment = ""
+			original = ""
 		}
 		for character in text {
 			let isSmall = character.isLowercase
@@ -659,6 +747,7 @@ private func removingSoftHyphens(from word: String, style: ComputedStyle) -> (wo
 			if isSmall != segmentIsSmall { flush() }
 			segmentIsSmall = isSmall
 			segment += isSmall ? character.uppercased() : String(character)
+			original.append(character)
 		}
 		flush()
 		return runs
@@ -714,7 +803,7 @@ private func removingSoftHyphens(from word: String, style: ComputedStyle) -> (wo
 					tokens.append(.forcedBreak(style))
 				} else if character == " " || character == "\t" || character == "\n" {
 					flushWord()
-					tokens.append(.space(style))
+					tokens.append(.space(style, source: ObjectIdentifier(text)))
 				} else {
 					word.append(character)
 				}
@@ -747,7 +836,8 @@ private func removingSoftHyphens(from word: String, style: ComputedStyle) -> (wo
 			   inline.element?.attributeValue("type")?.lowercased() == "checkbox" {
 				tokens.append(.checkbox(
 					isChecked: inline.element?.attributeValue("checked") != nil,
-					style: inline.style))
+					style: inline.style,
+					source: ObjectIdentifier(inline)))
 				return
 			}
 			// An <a href> establishes a link for its descendant text.
